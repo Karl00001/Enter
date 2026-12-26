@@ -340,7 +340,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         case 49: return flags.isEmpty ? once { book.previewSelection() } : nil
         case 36, 76: return once { Notebook.navigate(book, book.enter) }
         case 125, 126:
-            Notebook.navigate(book) { book.step(event.keyCode == 125 ? 1 : -1, extending: flags.contains(.shift)) }
+            NotificationCenter.default.post(name: Notebook.scrolled, object: window)
+            book.step(event.keyCode == 125 ? 1 : -1, extending: flags.contains(.shift))
         case 53 where book.counter != nil: book.counter = nil
         default: return event
         }
@@ -371,7 +372,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
               let name = note.files.first ?? note.textFile else { return nil }
         return (note, name)
     }
-    @objc func openFile() {
+    private func openFile() {
         guard let (note, name) = fileSelection else { return }
         #if TESTING
         if let capture = testOpenFile { capture(book.library.file(name)); return }
@@ -520,7 +521,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
                     #selector(toggleFocusMode(_:))].contains(item.action)
         }
         if item.action == #selector(editCardPrompt(_:)) { return NSApp.keyWindow === window && window.attachedSheet == nil }
-        if item.action == #selector(openFile) { return fileSelection != nil }
         if item.action == #selector(deleteNotebook) {
             return canFinish && !book.ready && !book.finding && !book.failed
         }
@@ -619,7 +619,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = group(tr("文件", "File"))
         command(file, tr("新建笔记本…", "New Notebook…"), #selector(createFolder))
-        command(file, tr("打开文件", "Open File"), #selector(openFile), "o")
         command(file, tr("拷贝文件到Enter", "Copy Files to Enter"), #selector(upload), "u")
         command(file, tr("新建笔记", "New Note"), #selector(newNote), "n")
         file.addItem(.separator())

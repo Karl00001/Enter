@@ -4,7 +4,7 @@
 
 A minimalist flashcard and note-taking app for macOS. One pair of brackets turns a note into a flashcard. One key takes you through it.
 
-[Download Enter 3.5.10 for Mac](https://github.com/Karl00001/Enter/releases/download/v3.5.10/Enter-3.5.10-macOS-universal.zip) · macOS 14+ · Apple silicon and Intel
+[Download Enter 3.5.11 for Mac](https://github.com/Karl00001/Enter/releases/download/v3.5.11/Enter-3.5.11-macOS-universal.zip) · macOS 14+ · Apple silicon and Intel
 
 <img src="docs/light.png" width="48%" alt="A light notebook page with the second moon of Mars left blank."> <img src="docs/dark.png" width="48%" alt="A dark notebook page with Deimos revealed in red.">
 
@@ -12,7 +12,7 @@ Write `Mars has two moons, Phobos and [Deimos].`
 
 Press **Return** to reveal the answer in place. Press it again to finish the review.
 
-In Focus Mode, the surrounding lines fade into a soft blur. Scroll to bring the page back into view.
+In Focus Mode, the surrounding lines fade into a soft blur. Scroll or use ↑ and ↓ to bring the page back into focus.
 
 ---
 

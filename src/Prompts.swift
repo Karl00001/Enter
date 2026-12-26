@@ -8,19 +8,19 @@ struct CardPrompt: Codable, Identifiable {
 
     static var general: String {
         tr("""
-           将材料整理成用于主动回忆的闪卡。
+           将材料整理成用于主动回忆的填空式闪卡。
            改正材料中的错误。
-           每条尽量挖空：优先挖关键词；每一条目不能挖太多，否则没有足量的提示来主动回忆。
+           尽量把关键词挖空，保留足够的线索，便于回忆答案。
            补充必要的上下文。
            """, """
-           Turn the material into flashcards for active recall.
+           Turn the material into cloze flashcards for active recall.
            Correct any errors in the material.
-           Aim for a blank in each item. Prioritize keywords and leave enough clues to recall the answers.
+           Hide keywords wherever possible, leaving enough context to recall the answers.
            Add context where needed.
            """)
     }
     static var format: String {
-        tr("用[]括起答案。只输出纯文本，每行一条，不加项目符号、序号或说明。", "Enclose each answer in []. Return only plain text, one item per line, without bullets, numbering, or commentary.")
+        tr("用方括号括起答案，如[这样]。只输出纯文本，每行一条，不加项目符号、序号或说明。", "Put the answers in square brackets [like this]. Output plain text only, one card per line, without bullets, numbering, or commentary.")
     }
     init() {
         id = UUID()

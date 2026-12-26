@@ -390,7 +390,7 @@ func runTests(_ c: Controller) {
                 preferences.set("en",forKey:"InterfaceLanguage")
                 let en = CardPrompt().complete
                 preferences.set("zh",forKey:"InterfaceLanguage")
-                check(zh.contains("每行一条，不加项目符号、序号或说明") && en.contains("without bullets, numbering") && en.contains("active recall") && zh.split(separator:"\n").count == 5 && en.contains("[]") && en.allSatisfy(\.isASCII) && !en.contains("`"),"localized plain prompts")
+                check(zh.contains("每行一条，不加项目符号、序号或说明") && en.contains("without bullets, numbering") && en.contains("active recall") && zh.split(separator:"\n").count == 5 && en.contains("[like this]") && en.contains("cloze flashcards") && zh.contains("[这样]") && en.allSatisfy(\.isASCII) && !en.contains("`"),"localized plain prompts")
             } catch { print(error); exit(2) }
             return
         }
@@ -404,7 +404,7 @@ func runTests(_ c: Controller) {
                 await settle()
                 var offsets = [CGFloat]()
                 for direction in [1,1,1,-1,-1] {
-                    Notebook.navigate(real) { real.step(direction) }
+                    real.step(direction)
                     await settle()
                     offsets.append(real.reviewScroll!.contentView.bounds.minY)
                 }
@@ -547,12 +547,15 @@ func runTests(_ c: Controller) {
                             after(0.04) {
                                 shot("down",settle:false)
                                 check(real.current?.text == "接下来的一条","down")
-                                NotificationCenter.default.post(name: Notebook.scrolled, object: w)
-                                after(0.6) {
+                                after(0.65) { shot("arrowClear",settle:false) }
+                                after(1.85) { shot("arrowHeld",settle:false) }
+                                after(3.5) { shot("arrowHalfway",settle:false) }
+                                after(5.35) {
+                                    shot("arrowRestored",settle:false)
                                     press(36)
                                     after(0.05) {
                                         shot("enter",settle:false)
-                                        check(real.current?.text == "示例笔记 1" && real.notes[1].remaining == 1,"return during peek")
+                                        check(real.current?.text == "示例笔记 1" && real.notes[1].remaining == 1,"return after arrow navigation")
                                         exit(0)
                                     }
                                 }

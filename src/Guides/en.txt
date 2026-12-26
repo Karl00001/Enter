@@ -36,7 +36,7 @@ Pin or unpin in red	⌘ P
 Resize text	⌘ + / ⌘ −
 Dismiss the count, resume editing or close search	Esc
 View → Current Round Progress shows notes reviewed / total this round above the top-right corner of the frame.
-Choose View → Focus Mode to soften other entries. Scroll or click the page to bring them briefly into focus.
+Choose View → Focus Mode to soften other entries. Scroll, use the arrow keys, or click the page to bring all notes into focus. After a two-second pause, the other notes gradually blur over three seconds.
 
 Quick Add
 Add selected text or files from apps supporting macOS Services	⇧ ⌘ E
