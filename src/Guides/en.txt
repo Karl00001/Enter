@@ -1,0 +1,43 @@
+Enter User Guide
+One notebook for each subject.
+
+Notebooks
+Choose File → New Notebook and enter a name. Each notebook has its own folder in Documents → Enter.
+Use Notebooks to open a notebook or choose Notebook Color to change its window border.
+Delete Current Notebook moves the entire notebook and its copies to the Trash. Imported originals stay where they are.
+
+Add material
+Open files to import copies, or drag them into the window	⌘ O
+New note	⌘ N
+Paste text, pictures or files	⌘ V
+TXT files open as text, one note per file.
+Drop an Anki (.apkg), CSV or TSV file, or paste two columns. The back becomes a blank. Only text is imported.
+New line	⇧ ↩
+Wrap answers in [] or 【】, or select text and right-click to choose Make Blank or Remove Blank.
+To put an answer below a question, type 【your answer】 on the next line. All blanks reveal together.
+Press Return to set a count and again to save.
+
+Review
+Review once. On a flashcard, reveal first and press again to count.	↩
+Start next round	⌘ ↩
+Adjust reviews left. Type a number while the field is open, then press Return.	+ / −
+Toggle Quick Look	Space
+Undo	⌘ Z
+Reviewed items hide for this round. At zero, files stay in place. Find a completed item and press + to review it again.
+
+Find and organize
+Search notes, cards and file names, including completed items	⌘ F
+Toggle yellow highlighting	⌘ H
+Pin or unpin in red	⌘ P
+Resize text	⌘ + / ⌘ −
+Dismiss the count, resume editing or close search	Esc
+Choose View → Focus Mode to soften other entries. Scroll or click the page to bring them briefly into focus.
+
+Quick Add
+Add selected text or files from apps supporting macOS Services	⇧ ⌘ E
+Set the count under File → Quick Add Count.
+
+AI flashcards
+In AI Flashcard Prompts, click a name to copy or double-click to view.
+Send the prompt to your AI and paste its plain text reply.
+Put each sentence on its own line with the answer in [ ]. Separate multiline notes with a blank line.
