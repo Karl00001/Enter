@@ -239,7 +239,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             return once(findItems)
         }
         if flags == [.command], let key = event.charactersIgnoringModifiers?.lowercased(), key == "u" || key == "o" {
-            return once(upload)
+            return key == "u" ? once(upload) : once(openFile)
         }
         if book.finding {
             if book.preview != nil || (window.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
@@ -365,6 +365,24 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         book.closeFind(resume: false)
         if !book.confirming { book.focus() }
     }
+    private var fileSelection: (Note, String)? {
+        guard book.available, !book.writing, !book.ready, !book.isTurning,
+              let note = book.finding ? book.match : book.current,
+              let name = note.files.first ?? note.textFile else { return nil }
+        return (note, name)
+    }
+    @objc func openFile() {
+        guard let (note, name) = fileSelection else { return }
+        #if TESTING
+        if let capture = testOpenFile { capture(book.library.file(name)); return }
+        #endif
+        if book.finding {
+            if !NSWorkspace.shared.open(book.library.file(name)) { book.issue = tr("无法打开文件。", "Could not open file.") }
+        } else { book.open(note, name) }
+    }
+    #if TESTING
+    var testOpenFile: ((URL) -> Void)?
+    #endif
     @objc func upload() {
         showWindow()
         book.closeFind(resume: false)
@@ -502,6 +520,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
                     #selector(toggleFocusMode(_:))].contains(item.action)
         }
         if item.action == #selector(editCardPrompt(_:)) { return NSApp.keyWindow === window && window.attachedSheet == nil }
+        if item.action == #selector(openFile) { return fileSelection != nil }
         if item.action == #selector(deleteNotebook) {
             return canFinish && !book.ready && !book.finding && !book.failed
         }
@@ -600,7 +619,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = group(tr("文件", "File"))
         command(file, tr("新建笔记本…", "New Notebook…"), #selector(createFolder))
-        command(file, tr("打开文件…", "Open Files…"), #selector(upload), "o")
+        command(file, tr("打开文件", "Open File"), #selector(openFile), "o")
+        command(file, tr("拷贝文件到Enter", "Copy Files to Enter"), #selector(upload), "u")
         command(file, tr("新建笔记", "New Note"), #selector(newNote), "n")
         file.addItem(.separator())
         command(file, tr("开始下一轮", "Start Next Round"), #selector(finishRound), "\r")

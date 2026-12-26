@@ -4,7 +4,7 @@ enum Cover: String, CaseIterable {
     case plain, blue, sage, clay, violet, ochre
     var title: String {
         switch self {
-        case .plain: return tr("原色", "Default")
+        case .plain: return tr("黑", "Black")
         case .blue: return tr("蓝", "Blue")
         case .sage: return tr("绿", "Green")
         case .clay: return tr("红", "Red")

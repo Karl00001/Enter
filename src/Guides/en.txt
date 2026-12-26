@@ -8,7 +8,8 @@ Use Notebooks to open a notebook or choose Notebook Color to change its window b
 Delete Current Notebook moves the entire notebook and its copies to the Trash. Imported originals stay where they are.
 
 Add material
-Open files to import copies, or drag them into the window	⌘ U / ⌘ O
+Copy files to Enter, or drag them into the window	⌘ U
+Open the selected note’s file	⌘ O
 New note	⌘ N
 Paste text, pictures or files	⌘ V
 After saving a new note, paste or import, click the arrow in the lower right to return to your place.
@@ -16,7 +17,7 @@ TXT files open as text, one note per file.
 Drop an Anki (.apkg), CSV or TSV file, or paste two columns. The back becomes a blank. Only text is imported.
 New line	⇧ ↩
 Wrap answers in [] or 【】, or select text and right-click to choose Make Blank or Remove Blank.
-To put an answer below a question, type 【your answer】 on the next line. Each blank appears as __. Press Return to reveal one answer at a time in red. Click the note to show or hide all answers.
+To put an answer below a question, type 【your answer】 on the next line. Each blank appears as _____. Press Return to reveal one answer at a time in red. Click another note to select it. Click the selected note to show or hide all answers.
 Press Return to set a count and again to save.
 
 Review
@@ -34,7 +35,7 @@ Toggle yellow highlighting	⌘ H
 Pin or unpin in red	⌘ P
 Resize text	⌘ + / ⌘ −
 Dismiss the count, resume editing or close search	Esc
-View → Current Round Progress shows notes left / total this round above the top-right corner of the frame.
+View → Current Round Progress shows notes reviewed / total this round above the top-right corner of the frame.
 Choose View → Focus Mode to soften other entries. Scroll or click the page to bring them briefly into focus.
 
 Quick Add

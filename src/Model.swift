@@ -104,7 +104,7 @@ final class Book: ObservableObject {
     }
     var progress: String {
         let left = rows.count
-        return "\(left)/\(left + seen.count)"
+        return "\(seen.count)/\(left + seen.count)"
     }
     @Published var preview: URL?
     @Published var round = 0
@@ -130,6 +130,7 @@ final class Book: ObservableObject {
     func choose(_ id: UUID?) { choose(Cursor(id: id, anchor: id)) }
     private func choose(_ cursor: Cursor, revealing: (id: UUID, count: Int)? = nil) {
         blur()
+        centerOnStep = nil
         (review, revealed, counter) = (cursor, revealing, nil)
     }
     func select(_ n: Note, flags: NSEvent.ModifierFlags, flip: Bool = true, all: Bool = false) {
@@ -139,11 +140,12 @@ final class Book: ObservableObject {
         if finding { (search, navigatingMatches, matchCounter) = (next, true, nil) }
         else {
             let total = n.$text.spans.count
-            let showAll = flip && next.ids.isEmpty && shown(n) < total
+            let showAll = flip && current?.id == n.id && review.ids.isEmpty && next.ids.isEmpty && shown(n) < total
             choose(next, revealing: showAll ? (n.id, total) : nil)
         }
     }
     func selectAllRows() { if let n = finding ? match : current { select(n, flags: [], all: true) } }
+    var centerOnStep: UUID?
     func step(_ delta: Int, extending: Bool = false) {
         let list = finding ? matches : rows
         guard !list.isEmpty else { return }
@@ -151,6 +153,7 @@ final class Book: ObservableObject {
         let next = list[finding && !extending ? (i + list.count) % list.count : min(max(i, 0), list.count-1)]
         let keep = finding && !extending && matchCounter != nil
         select(next, flags: extending ? .shift : [], flip: false)
+        if !finding { centerOnStep = next.id }
         if keep { matchCounter = next.id }
     }
     func stopMatchAdjustment() { (navigatingMatches, matchCounter) = (false, nil) }
@@ -444,8 +447,8 @@ final class Book: ObservableObject {
         guard available else { return }
         counter = nil
         let panel = NSOpenPanel()
-        (panel.allowsMultipleSelection, panel.prompt) = (true, tr("导入", "Import"))
-        panel.message = tr("将副本导入「\(library.folderName)」", "Import copies into “\(library.folderName)”")
+        (panel.allowsMultipleSelection, panel.prompt) = (true, tr("拷贝", "Copy"))
+        panel.message = tr("拷贝文件到「\(library.folderName)」", "Copy files to “\(library.folderName)”")
         #if TESTING
         let urls = testFileSelection ?? (panel.runModal() == .OK ? panel.urls : [])
         #else

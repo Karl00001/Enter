@@ -173,16 +173,14 @@ func runTests(_ c: Controller) {
                                     clickBack()
                                     after {
                                         restored()
-                                        upload("o",[file])
-                                        after {
-                                            check(real.confirming,"Command-O still opens files")
-                                            real.submit()
-                                            after {
-                                                check(real.canReturnToReview,"Command-O supports return")
-                                                clickBack()
-                                                after { restored(); exit(0) }
-                                            }
-                                        }
+                                        var opened: URL?
+                                        c.testOpenFile = { opened = $0 }
+                                        let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,
+                                            timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:w.windowNumber,
+                                            context:nil,characters:"o",charactersIgnoringModifiers:"o",isARepeat:false,keyCode:31)!
+                                        check(c.key(event) == nil && opened == real.library.file(ids[19].textFile!) &&
+                                              !real.confirming && real.notes.count == 57, "Command-O opens the selected file without importing")
+                                        exit(0)
                                     }
                                 }
                             }
@@ -278,18 +276,18 @@ func runTests(_ c: Controller) {
             check(loaded.count == 2 && stored.remaining == 0 && stored.count == 0 && stored.text == first.text, "persistent completion, no extra reviews")
             check((try? Data(contentsOf: real.library.file(first.files[0]))) == bytes && (try? Data(contentsOf:source)) == bytes, "original and copied files intact")
             send(6,"z",.command)
-            check(real.current?.remaining == 7 && real.progress == "2/2","Command-Z restores count")
+            check(real.current?.remaining == 7 && real.progress == "0/2","Command-Z restores count")
             real.selectAllRows()
             send(117,"\u{f728}")
-            check(real.progress == "0/2" && real.notes.allSatisfy(\.completed), "forward Delete and multiselect")
+            check(real.progress == "2/2" && real.notes.allSatisfy(\.completed), "forward Delete and multiselect")
             real.undo()
-            check(real.rows.count == 2 && real.progress == "2/2","undo multiselect")
+            check(real.rows.count == 2 && real.progress == "0/2","undo multiselect")
             real.choose(first.id)
             send(51,"\u{7f}")
             real.find(); real.query = "Keep"
             check(real.matches.first?.completed == true, "completed item searchable")
             real.adjustCurrent(1)
-            check(real.rows.count == 2 && real.progress == "2/2","search and plus reactivate")
+            check(real.rows.count == 2 && real.progress == "0/2","search and plus reactivate")
             real.closeFind()
             real.focus(); wait(0.2)
             guard let editor = real.input, w.makeFirstResponder(editor) else { check(false, "focus editor"); return }
@@ -392,8 +390,30 @@ func runTests(_ c: Controller) {
                 preferences.set("en",forKey:"InterfaceLanguage")
                 let en = CardPrompt().complete
                 preferences.set("zh",forKey:"InterfaceLanguage")
-                check(zh.contains("每行一条，不加项目符号、序号或额外说明") && en.contains("without bullets, numbering") && en.contains("key ideas") && en.contains("[]") && en.allSatisfy(\.isASCII) && !en.contains("`"),"localized plain prompts")
+                check(zh.contains("每行一条，不加项目符号、序号或说明") && en.contains("without bullets, numbering") && en.contains("active recall") && zh.split(separator:"\n").count == 5 && en.contains("[]") && en.allSatisfy(\.isASCII) && !en.contains("`"),"localized plain prompts")
             } catch { print(error); exit(2) }
+            return
+        }
+        if CommandLine.arguments.contains("--test-center") {
+            let sample = try! real.library.importCards((1...60).map { "Line \($0) [answer]" },target:3)
+            real.refresh()
+            real.choose(sample[24].id)
+            real.bringForward()
+            Task { @MainActor in
+                func settle() async { try? await Task.sleep(for:.milliseconds(450)) }
+                await settle()
+                var offsets = [CGFloat]()
+                for direction in [1,1,1,-1,-1] {
+                    Notebook.navigate(real) { real.step(direction) }
+                    await settle()
+                    offsets.append(real.reviewScroll!.contentView.bounds.minY)
+                }
+                print("Scroll offsets", offsets)
+                let gap = offsets[1] - offsets[0]
+                check(gap > 10 && abs(offsets[2]-offsets[1]-gap) < 2 &&
+                      abs(offsets[3]-offsets[1]) < 2 && abs(offsets[4]-offsets[0]) < 2, "one row per step in both directions")
+                exit(0)
+            }
             return
         }
         if CommandLine.arguments.contains("--test-progress") {
@@ -418,7 +438,14 @@ func runTests(_ c: Controller) {
                 }
                 wait(0.43)
             }
-            check(progressItem().state == .off && real.progress == "2/2","default off, initial round")
+            check(progressItem().state == .off && real.progress == "0/2","default off, initial round")
+            let second = real.rows[1]
+            real.select(second, flags: [])
+            check(real.current?.id == second.id && real.shown(second) == 0, "select without revealing")
+            real.select(second, flags: [])
+            check(real.shown(second) == 1, "click selected card to reveal")
+            real.select(a, flags: [])
+            check(real.shown(a) == 0 && real.progress == "0/2", "switching cards does not count")
             let other = try! c.shelf.create("词汇")
             c.menu()
             func notebooks() -> NSMenu {
@@ -438,7 +465,7 @@ func runTests(_ c: Controller) {
             check(progressItem().state == .on && preferences.bool(forKey:Notebook.progressKey),"menu restores progress")
             shot("hidden")
             press()
-            check(real.shown(a) == 1 && real.progress == "2/2","first Return")
+            check(real.shown(a) == 1 && real.progress == "0/2","first Return")
             shot("partial")
             click()
             check(real.shown(a) == 2 && real.current?.count == 0,"click reveals all from partial")
@@ -446,17 +473,17 @@ func runTests(_ c: Controller) {
             click()
             check(real.shown(a) == 0,"click hides all")
             press(); press()
-            check(real.shown(a) == 2 && real.progress == "2/2" && real.current?.count == 0,"second Return reveals last")
+            check(real.shown(a) == 2 && real.progress == "0/2" && real.current?.count == 0,"second Return reveals last")
             press()
             check(real.progress == "1/2" && real.seen.contains(a.id),"third Return counts once")
             shot("reviewed")
             real.undo()
-            check(real.shown(a) == 0 && real.progress == "2/2","undo resets card and progress")
+            check(real.shown(a) == 0 && real.progress == "0/2","undo resets card and progress")
             press(); press(); press(); press(); press()
-            check(real.progress == "0/2","round complete")
+            check(real.progress == "2/2","round complete")
             real.finishSession()
             DispatchQueue.main.asyncAfter(deadline:.now()+1.5) {
-                check(real.progress == "1/1","new round excludes completed notes")
+                check(real.progress == "0/1","new round excludes completed notes")
                 check(notebooks().item(withTitle:"笔记本（2 条）")?.state == .on, "notebook total includes completed items")
                 let entry = notebooks().item(withTitle:"词汇（1 条）")!
                 c.switchBook(entry)

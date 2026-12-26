@@ -7,18 +7,27 @@ struct CardPrompt: Codable, Identifiable {
     var body: String
 
     static var general: String {
-        tr("用短句概括材料中的要点。每句独立完整，只考一个知识点。",
-           "Summarize the key ideas in short, self-contained sentences. Test one idea per sentence.")
+        tr("""
+           将材料整理成用于主动回忆的闪卡。
+           改正材料中的错误。
+           每条尽量挖空：优先挖关键词；每一条目不能挖太多，否则没有足量的提示来主动回忆。
+           补充必要的上下文。
+           """, """
+           Turn the material into flashcards for active recall.
+           Correct any errors in the material.
+           Aim for a blank in each item. Prioritize keywords and leave enough clues to recall the answers.
+           Add context where needed.
+           """)
     }
     static var format: String {
-        tr("用 [] 括起答案。只输出纯文本，每行一条，不加项目符号、序号或额外说明。", "Enclose each answer in []. Return only plain text, one item per line, without bullets, numbering, or commentary.")
+        tr("用[]括起答案。只输出纯文本，每行一条，不加项目符号、序号或说明。", "Enclose each answer in []. Return only plain text, one item per line, without bullets, numbering, or commentary.")
     }
     init() {
         id = UUID()
         name = ""
         body = Self.general
     }
-    var complete: String { body.trimmingCharacters(in: .whitespacesAndNewlines) + (english ? " " : "") + Self.format }
+    var complete: String { body.trimmingCharacters(in: .whitespacesAndNewlines) + "\n" + Self.format }
     private static let key = "FlashcardPrompts.v1"
     static var saved: [CardPrompt] {
         guard let data = preferences.data(forKey: key) else { return [] }

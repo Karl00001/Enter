@@ -565,7 +565,7 @@ struct NoteRow: View {
                         .frame(maxWidth: .infinity, minHeight: PageLayout.minimumLine, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { if let name = note.textFile { book.open(note, name) } }
-                        .help(note.hasBlanks ? tr("按回车逐个揭晓，点按全部显示或隐藏", "Press Return to reveal one answer at a time. Click to show or hide all.") : "")
+                        .help(note.hasBlanks ? tr("按回车逐个揭晓，点按已选条目全部显示或隐藏", "Press Return to reveal one answer at a time. Click the selected note to show or hide all.") : "")
                 }
                 ForEach(note.files, id: \.self) { name in
                     Resource(typeSize: book.typeSize, url: book.library.file(name))
@@ -869,7 +869,8 @@ struct Notebook: View {
                 guard let id else { return }
                 DispatchQueue.main.async {
                     guard book.current?.id == id else { return }
-                    reader.scrollTo(id)
+                    reader.scrollTo(id, anchor: book.centerOnStep == id && position == nil ? .center : nil)
+                    book.centerOnStep = nil
                     guard let position, position.id == id else { return }
                     DispatchQueue.main.async {
                         guard book.current?.id == id, let scroll = book.reviewScroll else { return }

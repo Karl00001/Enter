@@ -16,7 +16,7 @@ func testEnter(_ c: Controller) {
     }
     do {
         check(lib.folderName == "笔记本" && b.notes.isEmpty && shelf.contains(lib.root), "blank notebook")
-        check(PageLayout.border == 3 && c.window.titleVisibility == .hidden && Cover.allCases.map(\.title) == ["原色","蓝","绿","红","紫","黄"], "border and covers")
+        check(PageLayout.border == 3 && c.window.titleVisibility == .hidden && Cover.allCases.map(\.title) == ["黑","蓝","绿","红","紫","黄"], "border and covers")
         var sample = Note(id: UUID(), text: "甲【乙】", files: [], target: 1, count: 0)
         check(RowMarker.marker(for: sample) == nil, "no cloze tint")
         let snapshot = sample
@@ -28,8 +28,8 @@ func testEnter(_ c: Controller) {
         let original = shelf.root.deletingLastPathComponent().appendingPathComponent("sample.pdf")
         try Data("test".utf8).write(to: original)
         let file = NSApp.mainMenu!.items.first { $0.title == "文件" }!.submenu!
-        check(file.items.first { $0.keyEquivalent == "o" }?.title == "打开文件…" && file.items.first { $0.title == "新建笔记本…" }?.keyEquivalent == "", "menus")
-        check(!file.items.contains { $0.keyEquivalent == "u" || $0.title.contains("最近") } && !NSApp.mainMenu!.items.contains { $0.title == "残渣" }, "old routes removed")
+        check(file.items.first { $0.keyEquivalent == "o" }?.title == "打开文件" && file.items.first { $0.keyEquivalent == "u" }?.title == "拷贝文件到Enter" && file.items.first { $0.title == "新建笔记本…" }?.keyEquivalent == "", "menus")
+        check(!file.items.contains { $0.title.contains("最近") } && !NSApp.mainMenu!.items.contains { $0.title == "残渣" }, "old routes removed")
         let note = try lib.make("", target: 1, attachments: [.file(original)])
         try Data("updated".utf8).write(to: original)
         let copy = lib.file(note.files[0])
@@ -90,9 +90,9 @@ func testEnter(_ c: Controller) {
         func rendered(_ reveal: Int) -> String {
             String(Highlights.cloze(item, revealed: reveal, dark: false).characters)
         }
-        check(rendered(0) == "🌍__绕__公转。\n__", "hide mixed blanks")
-        check(rendered(1) == "🌍地球绕__公转。\n__", "first blank only")
-        check(rendered(2) == "🌍地球绕太阳公转。\n__", "second blank only")
+        check(rendered(0) == "🌍_____绕_____公转。\n_____", "hide mixed blanks")
+        check(rendered(1) == "🌍地球绕_____公转。\n_____", "first blank only")
+        check(rendered(2) == "🌍地球绕太阳公转。\n_____", "second blank only")
         check(rendered(3) == "🌍地球绕太阳公转。\n多行\n答案", "inline multiline answers")
         check(Cloze.spans("--\t【】 [  ] [错】 【未完").isEmpty, "literal punctuation")
         check(Deck.natural("a[b]\r\n\r\n问\n【答】")?.cards.count == 2, "no header batch import")

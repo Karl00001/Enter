@@ -106,7 +106,7 @@ enum Highlights {
                 answer.foregroundColor = Color(.sRGB, red: 1, green: 0, blue: 0)
                 output += answer
             } else {
-                output += AttributedString("__")
+                output += AttributedString("_____")
             }
             cursor = NSMaxRange(span)
         }

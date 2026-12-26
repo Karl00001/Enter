@@ -2,9 +2,9 @@
 
 **Less is more.**
 
-A minimalist notebook for Mac. One pair of brackets turns a note into a flashcard. One key takes you through it.
+A minimalist flashcard and note-taking app for macOS. One pair of brackets turns a note into a flashcard. One key takes you through it.
 
-[Download Enter 3.5.9 for Mac](https://github.com/Karl00001/Enter/releases/download/v3.5.9/Enter-3.5.9-macOS-universal.zip) · macOS 14+ · Apple silicon and Intel
+[Download Enter 3.5.10 for Mac](https://github.com/Karl00001/Enter/releases/download/v3.5.10/Enter-3.5.10-macOS-universal.zip) · macOS 14+ · Apple silicon and Intel
 
 <img src="docs/light.png" width="48%" alt="A light notebook page with the second moon of Mars left blank."> <img src="docs/dark.png" width="48%" alt="A dark notebook page with Deimos revealed in red.">
 
