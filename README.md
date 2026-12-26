@@ -1,35 +1,35 @@
 # Enter
 
-一本能复习的 Mac 笔记本。写下想记住的句子，用方括号把答案藏起来，按回车复习。
+A Mac notebook that turns your notes into flashcards. Put the answer in brackets and press Return to review.
 
-**macOS 14+** · Apple 芯片与 Intel · 简体中文 / English · [MIT](LICENSE)
+**[Download Enter 3.5.1 for Mac](https://github.com/Karl00001/Enter/releases/download/v3.5.1/Enter-3.5.1-macOS-universal.zip)** · macOS 14 or later · Apple silicon and Intel · [MIT](LICENSE)
 
-<img src="docs/light.png" width="45%" alt="专注模式浅色预览"> <img src="docs/dark.png" width="45%" alt="专注模式深色预览">
+<img src="docs/light.png" width="47%" alt="Light mode with the name of the second moon of Mars hidden"> <img src="docs/dark.png" width="47%" alt="Dark mode with the answer Deimos revealed in the sentence">
 
-## 下载与安装
+*The same note before and after you press Return.*
 
-[下载 Enter 3.5.1 · Mac 通用版](https://github.com/Karl00001/Enter/releases/download/v3.5.1/Enter-3.5.1-macOS-universal.zip)，解压后将 Enter 拖进「应用程序」。GitHub 自动生成的 Source code 压缩包供开发者使用。
+## Try your first review
 
-此版本仅使用本地临时签名，未使用 Developer ID 签名，也未通过 Apple 公证。macOS 可能会阻止首次打开。请先确认来源，参阅 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)，或选择[从源码构建](BUILD.md)。
+1. Press **Command-N** and type `Mars has two moons, Phobos and [Deimos].`
+2. Press **Return**, choose how many times to review the note, then press **Return** to save it.
+3. Try to recall the missing word. Press **Return** to reveal it, then press **Return** again to count one review.
 
-## 第一次复习
+Press **Command-Return** to start the next round. Use **+** or **−** to adjust the number of reviews left. When the count reaches zero, the note stays in your notebook. Press **Command-F** to find it again.
 
-1. 按 ⌘ N，输入「地球绕【太阳】公转。」英文半角方括号也可以，例如 The Earth orbits the [Sun].
-2. 按回车，设置复习次数，再按回车保存。
-3. 复习时按一次回车揭晓答案，再按一次记为复习一次。按 ⌘ 回车开始下一轮。
+## Focus on one note at a time
 
-按 + 或 − 调整剩余次数。次数归零后，笔记仍保留在原处。按 ⌘ F 可以找到已完成的笔记。
+Turn on **View → Focus Mode** to soften the surrounding notes. Click or scroll to see the whole page. Use the arrow keys to move between notes without waiting for the blur to fade.
 
-## 你的资料
+## Install
 
-每本笔记放在「文稿 → Enter」下的独立文件夹中。导入文件会建立副本。备份时请复制整个文件夹，保留隐藏的复习记录。文稿文件夹是否通过 iCloud 同步取决于你的系统设置。
+Unzip the download and drag **Enter.app** into **Applications**. The *Source code* archives on the [releases page](https://github.com/Karl00001/Enter/releases) are for building the app yourself.
 
-AI 制卡功能提供可复制的提示词。由你决定是否把学习材料发给外部 AI 服务。
+This release uses an ad hoc signature and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) or [build Enter from source](BUILD.md).
 
-## English
+## Your notes and privacy
 
-Enter is a native macOS notebook for reviewing what you write. Put answers in [brackets], press Return to reveal them, and press Return again to count a review. Use Command–Return for the next round.
+Each notebook has its own folder in `Documents/Enter`. Enter copies imported files into the notebook and leaves the originals in place. To back up your review history, copy the entire notebook folder, including hidden files. Your Mac’s iCloud settings determine whether the Documents folder syncs across devices.
 
-Download the [universal ZIP](https://github.com/Karl00001/Enter/releases/download/v3.5.1/Enter-3.5.1-macOS-universal.zip) for macOS 14 or later. This build is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch.
+Enter provides prompts you can copy into an AI tool. You choose what to share with that service.
 
-[中文手册](src/Guides/zh-Hans.txt) · [English guide](src/Guides/en.txt) · [构建说明](BUILD.md) · [第三方许可](THIRD-PARTY-NOTICES.txt)
+[User guide](src/Guides/en.txt) · [Guide in Simplified Chinese](src/Guides/zh-Hans.txt) · [Build instructions](BUILD.md) · [Third-party notices](THIRD-PARTY-NOTICES.txt)

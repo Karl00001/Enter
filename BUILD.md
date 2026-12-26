@@ -1,5 +1,21 @@
-# 构建 Mac 版
+# Build Enter for macOS
 
-在装有 Apple 命令行开发工具的 Apple 芯片 Mac 上，从仓库根目录运行 `bash src/universal.sh`。产物为 Enter.app，包含 arm64 和 x86_64 两种架构。脚本使用临时签名，未办理 Apple 公证。
+Use a Mac with Apple silicon and the Xcode Command Line Tools installed. Run the following command from the repository root.
 
-用 `bash src/build.sh --test` 构建测试版，需要 Python 3。进入 build 目录后运行 `./Check "$(mktemp -d)/Enter" --test-focus`，测试会打开隔离窗口并在临时目录保存对照图。
+```sh
+bash src/universal.sh
+```
+
+The script creates `Enter.app` in the repository root. The universal binary runs on Apple silicon and Intel Macs with macOS 14 or later. The script applies an ad hoc signature and does not submit the app to Apple for notarization.
+
+## Test Focus Mode
+
+The test build also requires Python 3. From the repository root, run the following commands.
+
+```sh
+bash src/build.sh --test
+cd build
+./Check "$(mktemp -d)/Enter" --test-focus
+```
+
+The test opens a separate window with a temporary notebook and saves comparison images in the temporary directory.
