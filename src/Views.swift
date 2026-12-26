@@ -40,6 +40,54 @@ typealias Local<T> = SwiftUI.State<T>
 
 let ink = Color(nsColor: .labelColor)
 let highlightInk = Color(red: 0.91, green: 0.72, blue: 0.22)
+@MainActor
+extension Book {
+    var acceptsDrop: Bool {
+        available && !isPractice && !finding && !isTurning && issue == nil && window?.attachedSheet == nil
+    }
+
+    // Let a file pass across other notebooks without changing keyboard focus.
+    func targetFile(_ board: NSPasteboard?) {
+        dragHover?.invalidate()
+        dragHover = nil
+        guard acceptsDrop, board?.availableType(from: [.fileURL]) != nil else { return }
+        let raise: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, self.acceptsDrop, let w = self.window, w.isVisible else { return }
+            w.orderFrontRegardless()
+        }
+        let timer = Timer(timeInterval: 0.35, repeats: false) { _ in
+            MainActor.assumeIsolated { raise() }
+        }
+        dragHover = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func bringForward() {
+        guard let w = window, w.attachedSheet == nil else { return }
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        w.orderFrontRegardless()
+        w.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func finishDrop() {
+        targetFile(nil)
+        // Let the source finish its drag before requesting keyboard focus.
+        DispatchQueue.main.async { [weak self] in
+            guard self?.window?.isVisible == true else { return }
+            self?.bringForward()
+        }
+    }
+
+    func dropFiles(_ urls: [URL]) -> Bool {
+        let files = urls.filter(\.isFileURL)
+        guard acceptsDrop, !files.isEmpty else { return false }
+        finishDrop()
+        add(files.map(Attachment.file))
+        return true
+    }
+}
+
 final class DraftText: NSTextView {
     weak var book: Book?
     private let draftUndo = UndoManager()
@@ -234,8 +282,21 @@ final class DraftText: NSTextView {
             book.ask(cards, paste: text)
         } else if book?.pasteFiles(.general) != true { pasteAsPlainText(sender) }
     }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let operation = super.draggingEntered(sender)
+        if !operation.isEmpty { book?.targetFile(sender.draggingPasteboard) }
+        return operation
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        book?.targetFile(nil)
+        super.draggingExited(sender)
+    }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if book?.pasteFiles(sender.draggingPasteboard) == true { return true }
+        book?.targetFile(nil)
+        if let book, book.acceptsDrop, book.pasteFiles(sender.draggingPasteboard) {
+            book.finishDrop()
+            return true
+        }
         return super.performDragOperation(sender)
     }
 }
@@ -498,13 +559,13 @@ struct NoteRow: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 if !note.text.isEmpty {
-                    Text(Highlights.cloze(note, revealed: book.revealed == note.id, dark: scheme == .dark))
+                    Text(Highlights.cloze(note, revealed: book.shown(note), dark: scheme == .dark))
                         .font(Font(PageType.font(book.typeSize))).lineSpacing(book.typeSize * 0.28)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: PageLayout.minimumLine, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { if let name = note.textFile { book.open(note, name) } }
-                        .help(note.hasBlanks ? tr("点按查看或隐藏答案，回车揭晓或计次", "Click to flip. Return reveals, then reviews.") : "")
+                        .help(note.hasBlanks ? tr("按回车逐个揭晓，点按全部显示或隐藏", "Press Return to reveal one answer at a time. Click to show or hide all.") : "")
                 }
                 ForEach(note.files, id: \.self) { name in
                     Resource(typeSize: book.typeSize, url: book.library.file(name))
@@ -673,15 +734,23 @@ private struct FindResults: View {
 
 // Preserve AppKit's track, thumb geometry and hit testing.
 private struct QuietScroller: NSViewRepresentable {
+    let book: Book
     final class Anchor: NSView {
+        weak var book: Book?
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             DispatchQueue.main.async { [weak self] in
-                self?.enclosingScrollView?.verticalScroller?.alphaValue = 0.55
+                guard let self, let scroll = self.enclosingScrollView else { return }
+                self.book?.reviewScroll = scroll
+                scroll.verticalScroller?.alphaValue = 0.55
             }
         }
     }
-    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.book = book
+        return anchor
+    }
     func updateNSView(_ view: Anchor, context: Context) {}
 }
 
@@ -697,12 +766,14 @@ private struct ReviewFocus: AnimatableModifier {
     }
     func body(content: Content) -> some View {
         let amount = immediate ? target : strength
-        content.blur(radius: 2.8 * amount).opacity(1 - 0.62 * amount)
+        content.blur(radius: 3.6 * amount).opacity(1 - 0.62 * amount)
     }
 }
 
 struct Notebook: View {
     static let focusKey = "ReviewFocusMode"
+    static let progressKey = "ShowRoundProgress"
+    @AppStorage(Notebook.progressKey, store: preferences) private var showProgress = false
     @AppStorage(Notebook.focusKey, store: preferences) private var focusMode = false
     @ObservedObject var book: Book
     var practice: Onboarding? = nil
@@ -780,7 +851,7 @@ struct Notebook: View {
                                 .frame(width: page.size.width, height: page.size.height)
                                 .offset(y: page.size.height)
                         }
-                        .background(QuietScroller().frame(width: 0, height: 0))
+                        .background(QuietScroller(book: book).frame(width: 0, height: 0))
                         .padding(.top, header)
                         .frame(minHeight: max(0, page.size.height - pitch / 2), alignment: .top)
                         .clipped()
@@ -793,7 +864,22 @@ struct Notebook: View {
                 if let id = selected { DispatchQueue.main.async { reader.scrollTo(id) } }
             }
             .onChange(of: selected) { _, id in
-                if let id { DispatchQueue.main.async { reader.scrollTo(id) } }
+                let position = book.restoreOffset
+                book.restoreOffset = nil
+                guard let id else { return }
+                DispatchQueue.main.async {
+                    guard book.current?.id == id else { return }
+                    reader.scrollTo(id)
+                    guard let position, position.id == id else { return }
+                    DispatchQueue.main.async {
+                        guard book.current?.id == id, let scroll = book.reviewScroll else { return }
+                        let clip = scroll.contentView
+                        var bounds = clip.bounds
+                        bounds.origin.y = position.y
+                        clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+                        scroll.reflectScrolledClipView(clip)
+                    }
+                }
             }
         }
     }
@@ -840,6 +926,22 @@ struct Notebook: View {
                 } else {
                     list.id(book.round).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .disabled(book.confirming || book.busy)
+                    if book.canReturnToReview {
+                        Button {
+                            Self.navigate(book, book.returnToReview)
+                        } label: {
+                            Image(systemName: "arrow.left")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(scheme == .dark ? Color.white : Color.black)
+                                .frame(width: 36, height: 30)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).focusable(false)
+                        .accessibilityLabel(tr("返回原处", "Return to previous position"))
+                        .disabled(!book.available || book.isTurning)
+                        .help(tr("返回添加前的位置", "Return to where you left off"))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                 }
             }
             .padding(.horizontal, max(PageLayout.inset, (proxy.size.width - 960) / 2))
@@ -872,7 +974,7 @@ struct Notebook: View {
             endPeek()
         }
         .onChange(of: reviewing) { _, _ in immediate = false; endPeek() }
-        .onDisappear { endPeek() }
+        .onDisappear { endPeek(); book.targetFile(nil) }
         .background(scheme == .dark ? Color.black : PageLayout.paper)
         .tint(ink)
         .overlay {
@@ -887,16 +989,23 @@ struct Notebook: View {
                     practice.window.close()
                 }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.trailing, PageLayout.side)
                     .frame(height: PageLayout.top)
+            } else if showProgress {
+                Text(verbatim: book.progress)
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, PageLayout.side)
+                    .frame(height: PageLayout.top)
+                    .accessibilityLabel(tr("本轮剩余条目与总数", "Remaining and total this round"))
+                    .accessibilityValue(book.progress)
+                    .allowsHitTesting(false)
             }
         }
         .quickLookPreview($book.preview, in: book.previewFiles)
         .dropDestination(for: URL.self) { urls, _ in
-            let files = urls.filter(\.isFileURL)
-            guard !book.isPractice, !files.isEmpty, !book.finding, !book.busy, !book.confirming else { return false }
-            book.add(files.map(Attachment.file))
-            return true
-        } isTargeted: {
-            drop = !book.isPractice && $0
+            book.dropFiles(urls)
+        } isTargeted: { targeted in
+            drop = targeted && book.acceptsDrop
+            book.targetFile(drop ? NSPasteboard(name: .drag) : nil)
         }
         .alert(appName, isPresented: Binding(get: { book.issue != nil }, set: { if !$0 { book.issue = nil } })) {
             Button(tr("好", "OK")) { book.issue = nil }

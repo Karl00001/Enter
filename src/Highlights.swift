@@ -63,7 +63,8 @@ enum Highlights {
     private final class Rendered {
         let marks: [NSRange]?
         let dark: Bool
-        var front, back: AttributedString?
+        var front: AttributedString?
+        var last: (count: Int, text: AttributedString)?
         init(_ note: Note, _ dark: Bool) { marks = note.marks; self.dark = dark }
     }
     private static let pages: NSCache<NoteText.Source, Rendered> = {
@@ -72,11 +73,12 @@ enum Highlights {
         cache.totalCostLimit = 2_000_000
         return cache
     }()
-    static func cloze(_ note: Note, revealed: Bool, dark: Bool) -> AttributedString {
+    static func cloze(_ note: Note, revealed: Int, dark: Bool) -> AttributedString {
         if !note.hasBlanks && note.marks == nil { return AttributedString(note.text) }
         let page: Rendered
         if let hit = pages.object(forKey: note.$text), hit.dark == dark, hit.marks == note.marks {
-            if let text = revealed ? hit.back : hit.front { return text }
+            if revealed == 0, let front = hit.front { return front }
+            if let last = hit.last, last.count == revealed { return last.text }
             page = hit
         } else {
             page = Rendered(note, dark)
@@ -95,22 +97,21 @@ enum Highlights {
         }
         var output = AttributedString()
         var cursor = 0
-        for span in note.$text.spans {
+        for (index, span) in note.$text.spans.enumerated() {
             let before = NSRange(location: cursor, length: span.location - cursor)
             output += slice(before)
-            if revealed {
+            if index < revealed {
                 let inside = NSRange(location: span.location + 1, length: span.length - 2)
                 var answer = AttributedString(raw.substring(with: inside))
-                answer.underlineStyle = .single
-                answer.backgroundColor = highlightInk.opacity(dark ? 0.33 : 0.20)
+                answer.foregroundColor = Color(.sRGB, red: 1, green: 0, blue: 0)
                 output += answer
             } else {
-                output += AttributedString("〔…〕")
+                output += AttributedString("__")
             }
             cursor = NSMaxRange(span)
         }
         output += slice(NSRange(location: cursor, length: raw.length - cursor))
-        if revealed { page.back = output } else { page.front = output }
+        if revealed > 0 { page.last = (revealed, output) } else { page.front = output }
         return output
     }
 }

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
     var tour: Onboarding?
     private var books = [NSWindow: Book]()
     private(set) var shelf: Shelf!
@@ -198,12 +198,16 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         }
         return .terminateNow
     }
-    @objc(addToEnter:userData:error:)
+    @MainActor @objc(addToEnter:userData:error:)
     func addToEnter(
         _ pb: NSPasteboard, userData: String?, error errorPointer: AutoreleasingUnsafeMutablePointer<NSString?>
     ) {
         if books.isEmpty { newWindow() }
-        do { try book.capture(pb) } catch { errorPointer.pointee = error.localizedDescription as NSString }
+        do {
+            guard let target = book else { throw Issue(tr("笔记本不可用。", "Notebook unavailable.")) }
+            try target.capture(pb)
+            target.bringForward()
+        } catch { errorPointer.pointee = error.localizedDescription as NSString }
     }
     func canClose(_ book: Book) -> Bool {
         if book.busy {
@@ -233,6 +237,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         }
         if flags == [.command], event.charactersIgnoringModifiers?.lowercased() == "f" {
             return once(findItems)
+        }
+        if flags == [.command], let key = event.charactersIgnoringModifiers?.lowercased(), key == "u" || key == "o" {
+            return once(upload)
         }
         if book.finding {
             if book.preview != nil || (window.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
@@ -277,7 +284,6 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "h": return once(highlight)
             case "p": return once(togglePin)
-            case "o": return once(upload)
             case "n": return once(newNote)
             case "w": return once { window.performClose(nil) }
             default: break
@@ -329,8 +335,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         switch event.keyCode {
         case 51, 117:
             if book.counter != nil { return once { book.typeTarget(nil, at: event.timestamp) } }
-            guard flags.isEmpty, !book.focused, !book.writing else { return event }
-            return nil
+            guard flags.isEmpty, !book.focused, !book.writing, book.preview == nil else { return event }
+            return once { Notebook.navigate(book, book.completeReview) }
         case 49: return flags.isEmpty ? once { book.previewSelection() } : nil
         case 36, 76: return once { Notebook.navigate(book, book.enter) }
         case 125, 126:
@@ -423,6 +429,33 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         window.makeKeyAndOrderFront(nil)
         menu()
     }
+    // Count records without opening other notebooks or reading their attachments.
+    private struct IndexCount: Decodable {
+        let value: Int?
+        init(from decoder: Decoder) throws { value = try decoder.unkeyedContainer().count }
+    }
+    private var totals = [String: (stamp: Library.Stamp, count: Int)]()
+    private func noteCount(at url: URL) -> Int? {
+        if let open = books.values.first(where: { $0.library.root.path == url.path && !$0.failed && !$0.disconnected }) {
+            return open.notes.count
+        }
+        let index = Library(root: url).index
+        guard shelf.contains(url), let stamp = Library.Stamp(index) else { return nil }
+        if let cached = totals[url.path], cached.stamp == stamp { return cached.count }
+        guard let data = try? Data(contentsOf: index, options: .mappedIfSafe),
+              let count = try? JSONDecoder().decode(IndexCount.self, from: data).value else { return nil }
+        totals[url.path] = (stamp, count)
+        return count
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        for item in menu.items where item.action == #selector(switchBook(_:)) {
+            guard let url = item.representedObject as? URL else { continue }
+            let suffix = noteCount(at: url).map { count in
+                tr("（\(count) 条）", count == 1 ? " (1 note)" : " (\(count) notes)")
+            } ?? ""
+            item.title = url.lastPathComponent + suffix
+        }
+    }
     @objc func switchBook(_ item: NSMenuItem) {
         guard let url = item.representedObject as? URL else { return }
         do { try openBook(url) } catch { report(error); menu() }
@@ -494,6 +527,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     @objc func toggleFocusMode(_ item: NSMenuItem) {
         let enabled = !preferences.bool(forKey: Notebook.focusKey)
         preferences.set(enabled, forKey: Notebook.focusKey)
+        item.state = enabled ? .on : .off
+    }
+    @objc func toggleProgress(_ item: NSMenuItem) {
+        let enabled = !preferences.bool(forKey: Notebook.progressKey)
+        preferences.set(enabled, forKey: Notebook.progressKey)
         item.state = enabled ? .on : .off
     }
     @objc func finishRound() {
@@ -569,6 +607,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         command(file, quickAddTitle, #selector(editDefaultTarget))
         file.addItem(.separator())
         let notebooks = group(tr("笔记本", "Notebooks"))
+        notebooks.delegate = self
         for url in (try? shelf.all()) ?? [] {
             let entry = command(notebooks, url.lastPathComponent, #selector(switchBook(_:)))
             entry.representedObject = url
@@ -602,6 +641,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         let view = group(tr("显示", "View"))
         let focusItem = command(view, tr("专注模式", "Focus Mode"), #selector(toggleFocusMode(_:)))
         focusItem.state = preferences.bool(forKey: Notebook.focusKey) ? .on : .off
+        let progressItem = command(view, tr("本轮复习进度", "Current Round Progress"), #selector(toggleProgress(_:)))
+        progressItem.state = preferences.bool(forKey: Notebook.progressKey) ? .on : .off
         let prompts = group(tr("AI制卡提示词", "AI Flashcard Prompts"))
         func addPrompt(_ title: String, _ prompt: CardPrompt? = nil) {
             let item = command(prompts, title, #selector(copyCardPrompt(_:)))

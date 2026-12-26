@@ -50,10 +50,66 @@ final class Book: ObservableObject {
     @Published var counter: UUID? { didSet { (digits, moved) = (nil, false) } }
     @Published var matchCounter: UUID? { didSet { digits = nil } }
     @Published var locatedResult: UUID?
-    @Published var revealed: UUID?
+    weak var reviewScroll: NSScrollView?
+    private struct ReviewOrigin {
+        let cursor: Cursor
+        let revealed: (id: UUID, count: Int)?
+        let offset: CGFloat?
+        let width: CGFloat?
+        let size: CGFloat
+    }
+    @Published private var returnOrigin: ReviewOrigin?
+    private var pendingOrigin: ReviewOrigin?
+    // Remember the view before an editor or confirmation panel changes its height.
+    private func beginAddition() {
+        if !writing && !ready { pendingOrigin = reviewPosition() }
+    }
+    private func reviewPosition() -> ReviewOrigin? {
+        guard let id = current?.id else { return nil }
+        var cursor = review
+        cursor.id = id
+        return ReviewOrigin(cursor: cursor, revealed: revealed,
+            offset: finding ? nil : reviewScroll?.contentView.bounds.minY,
+            width: reviewScroll?.contentSize.width, size: typeSize)
+    }
+    private func showAdded(_ added: [Note], from origin: ReviewOrigin?) {
+        guard let first = added.first else { return }
+        if !canReturnToReview { returnOrigin = origin }
+        notes += added
+        preview = nil
+        closeFind(resume: false)
+        choose(first.id)
+        locatedResult = first.id
+    }
+    var canReturnToReview: Bool {
+        guard let id = returnOrigin?.cursor.id, id != current?.id else { return false }
+        return rows.contains { $0.id == id }
+    }
+    var restoreOffset: (id: UUID, y: CGFloat)?
+    func returnToReview() {
+        guard available, !isTurning, let origin = returnOrigin, let id = origin.cursor.id, canReturnToReview else { return }
+        returnOrigin = nil
+        closeFind(resume: false)
+        var cursor = origin.cursor
+        cursor.reconcile(rows)
+        if let y = origin.offset, origin.width == reviewScroll?.contentSize.width, origin.size == typeSize {
+            restoreOffset = (id, y)
+        }
+        choose(cursor, revealing: origin.revealed)
+    }
+    @Published private(set) var revealed: (id: UUID, count: Int)?
+    func shown(_ note: Note) -> Int {
+        guard let revealed, revealed.id == note.id else { return 0 }
+        return revealed.count
+    }
+    var progress: String {
+        let left = rows.count
+        return "\(left)/\(left + seen.count)"
+    }
     @Published var preview: URL?
     @Published var round = 0
     var navigatingMatches = false, previewFiles = [URL](), clickFlags: NSEvent.ModifierFlags = []
+    var dragHover: Timer?
     weak var findField: NSTextField?, findPanel: NSView?, window: NSWindow?, input: DraftText?
     var finding: Bool { session != nil }
     var keyword: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -72,7 +128,7 @@ final class Book: ObservableObject {
         return active
     }
     func choose(_ id: UUID?) { choose(Cursor(id: id, anchor: id)) }
-    private func choose(_ cursor: Cursor, revealing: UUID? = nil) {
+    private func choose(_ cursor: Cursor, revealing: (id: UUID, count: Int)? = nil) {
         blur()
         (review, revealed, counter) = (cursor, revealing, nil)
     }
@@ -81,7 +137,11 @@ final class Book: ObservableObject {
         var next = (finding ? search : review).picking(n.id, in: list, flags: flags)
         if all { next.ids = Set(list.map(\.id)) }
         if finding { (search, navigatingMatches, matchCounter) = (next, true, nil) }
-        else { choose(next, revealing: flip && next.ids.isEmpty && n.hasBlanks && revealed != n.id ? n.id : nil) }
+        else {
+            let total = n.$text.spans.count
+            let showAll = flip && next.ids.isEmpty && shown(n) < total
+            choose(next, revealing: showAll ? (n.id, total) : nil)
+        }
     }
     func selectAllRows() { if let n = finding ? match : current { select(n, flags: [], all: true) } }
     func step(_ delta: Int, extending: Bool = false) {
@@ -209,13 +269,20 @@ final class Book: ObservableObject {
             editor.paint()
         } else { apply { [mark = targets.contains { $0.highlighted != true }] in $0.highlighted = mark ? true : nil } }
     }
+    func completeReview() {
+        guard available, !finding, !isTurning, current != nil else { return }
+        // Finish this round without adding fictitious reviews to the lifetime count.
+        apply(counting: true) { $0.remaining = 0 }
+    }
     func enter() {
         guard !failed, !busy else { return }
         if confirming { submit() }
         else if counter != nil || moved { counter = nil }
         else if ready && (focused || current == nil) { ask() }
         else if focused { blur() }
-        else if review.ids.count < 2, let n = current, n.hasBlanks, revealed != n.id { select(n, flags: []) }
+        else if review.ids.count < 2, let n = current, shown(n) < n.$text.spans.count {
+            choose(Cursor(id: n.id, anchor: n.id), revealing: (n.id, shown(n) + 1))
+        }
         else { apply(counting: true) { $0.count += 1 } }
     }
 
@@ -234,6 +301,8 @@ final class Book: ObservableObject {
     }
     func connect(_ next: Library) throws {
         notes = try next.load()
+        returnOrigin = nil
+        pendingOrigin = nil
         (library, cover, target) = (next, Cover.read(next.root), inboxTarget)
         (folderRemoved, disconnected, failed, history, seen) = (false, false, false, [], [])
         choose(rows.first?.id)
@@ -263,6 +332,9 @@ final class Book: ObservableObject {
     func applyChanges(_ list: [Note]) {
         guard list != notes else { return }
         let index = review.index(rows), incoming = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
+        if let id = revealed?.id, notes.first(where: { $0.id == id })?.text != incoming[id]?.text {
+            revealed = nil
+        }
         let changed = Set(notes.filter { n in
             incoming[n.id].map { ($0.target,$0.count,$0.highlighted) != (n.target,n.count,n.highlighted) } ?? true
         }.map(\.id))
@@ -274,6 +346,8 @@ final class Book: ObservableObject {
     func finishSession() {
         guard !isTurning, !busy, !confirming else { return }
         func next() {
+            returnOrigin = nil
+            pendingOrigin = nil
             (isTurning, seen, history, round) = (false, [], [], round + 1)
             choose(rows.first?.id)
             if ready { focus() }
@@ -301,7 +375,12 @@ final class Book: ObservableObject {
     var ready: Bool { staged != nil || !attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var inboxTarget: Int { min(999999, max(1, preferences.object(forKey: "goal") as? Int ?? 3)) }
     var serviceTarget: Int { preferences.object(forKey: "serviceGoal") as? Int ?? inboxTarget }
-    func focus() { if available { (writing, counter) = (true, nil); DispatchQueue.main.async { self.attachEditor() } } }
+    func focus() {
+        guard available else { return }
+        beginAddition()
+        (writing, counter) = (true, nil)
+        DispatchQueue.main.async { self.attachEditor() }
+    }
     func attachEditor() { if writing, !confirming, !finding, input?.window === window { window?.makeFirstResponder(input) } }
     func blur() {
         window?.makeFirstResponder(nil)
@@ -331,19 +410,21 @@ final class Book: ObservableObject {
     }
     func submit() {
         guard confirming, ready, !busy, !failed else { return }
+        let origin = pendingOrigin ?? reviewPosition()
         if staged == nil { confirming = false; blur() }
         perform(async: staged != nil || !attachments.isEmpty) { [library, entry, attachments, target, staged] in
             if let staged { return try library.importCards(staged.value.cards, target: target, source: staged.file) }
             return try library.addNotes(entry.text, target: target, attachments: attachments, marks: entry.marks)
         } then: { [self, target] added in
-            notes += added
             (confirming, staged, entry, attachments) = (false, nil, Entry(), [])
             preferences.set(target, forKey: "goal")
-            choose(added.first?.id)
+            pendingOrigin = nil
+            showAdded(added, from: origin)
         }
     }
     func add(_ items: [Attachment]) {
-        guard available else { return }
+        guard available, !items.isEmpty else { return }
+        beginAddition()
         if !ready, items.count == 1, case .file(let url) = items[0], Library.canCopy(url),
            ["apkg","txt","tsv","csv"].contains(url.pathExtension.lowercased()) {
             return perform { try Deck.read(url) } then: { [self] cards in
@@ -356,13 +437,21 @@ final class Book: ObservableObject {
         if valid.count < items.count { issue = tr("请拖入图片或文档，不支持文件夹。", "Drop images or documents here. Folders are not supported.") }
         else if issue == nil { ask() }
     }
+    #if TESTING
+    var testFileSelection: [URL]?
+    #endif
     func pick() {
         guard available else { return }
         counter = nil
         let panel = NSOpenPanel()
         (panel.allowsMultipleSelection, panel.prompt) = (true, tr("导入", "Import"))
         panel.message = tr("将副本导入「\(library.folderName)」", "Import copies into “\(library.folderName)”")
-        if panel.runModal() == .OK { add(panel.urls.map(Attachment.file)) }
+        #if TESTING
+        let urls = testFileSelection ?? (panel.runModal() == .OK ? panel.urls : [])
+        #else
+        let urls = panel.runModal() == .OK ? panel.urls : []
+        #endif
+        if !urls.isEmpty { add(urls.map(Attachment.file)) }
     }
     func open(_ n: Note, _ name: String) {
         choose(n.id)
@@ -380,6 +469,7 @@ final class Book: ObservableObject {
     }
     func paste(_ pb: NSPasteboard) {
         guard available, !pasteFiles(pb), let text = pb.string(forType: .string), !text.isEmpty else { return }
+        beginAddition()
         if !ready, let cards = Deck.natural(text) { ask(cards, paste: text) } else { draft += text; focus() }
     }
     func capture(_ pb: NSPasteboard) throws {
@@ -391,7 +481,7 @@ final class Book: ObservableObject {
         let text = items.isEmpty ? rich ?? plain : ""
         let empty = items.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if empty { throw Issue(tr("请先选择文字或文件。", "Select text or files first.")) }
-        notes += try library.addNotes(text, target: serviceTarget, attachments: items.map(Attachment.file))
-        if review.id == nil { review.id = notes.last?.id }
+        let added = try library.addNotes(text, target: serviceTarget, attachments: items.map(Attachment.file))
+        showAdded(added, from: reviewPosition())
     }
 }

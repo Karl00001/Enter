@@ -20,11 +20,11 @@ func testEnter(_ c: Controller) {
         var sample = Note(id: UUID(), text: "甲【乙】", files: [], target: 1, count: 0)
         check(RowMarker.marker(for: sample) == nil, "no cloze tint")
         let snapshot = sample
-        let originalText = Highlights.cloze(sample, revealed: false, dark: false)
+        let originalText = Highlights.cloze(sample, revealed: 0, dark: false)
         sample.marks = [NSRange(location: 0, length: 1)]
-        check(Highlights.cloze(sample, revealed: false, dark: false) != originalText, "highlight invalidation")
+        check(Highlights.cloze(sample, revealed: 0, dark: false) != originalText, "highlight invalidation")
         sample.text = "替换"
-        check(!sample.hasBlanks && snapshot.hasBlanks && Highlights.cloze(snapshot, revealed:false,dark:false) == originalText, "immutable text copies")
+        check(!sample.hasBlanks && snapshot.hasBlanks && Highlights.cloze(snapshot, revealed:0,dark:false) == originalText, "immutable text copies")
         let original = shelf.root.deletingLastPathComponent().appendingPathComponent("sample.pdf")
         try Data("test".utf8).write(to: original)
         let file = NSApp.mainMenu!.items.first { $0.title == "文件" }!.submenu!
@@ -87,11 +87,13 @@ func testEnter(_ c: Controller) {
         check(again.rows.isEmpty && again.notes.first?.remaining == 0, "zero before first review survives restart")
         let body = "🌍【地球】绕[太阳]公转。\n[多行\n答案]"
         let item = try lib.make(body, target: 2, attachments: [])
-        func rendered(_ reveal: Bool) -> String {
+        func rendered(_ reveal: Int) -> String {
             String(Highlights.cloze(item, revealed: reveal, dark: false).characters)
         }
-        check(rendered(false) == "🌍〔…〕绕〔…〕公转。\n〔…〕", "hide mixed blanks")
-        check(rendered(true) == "🌍地球绕太阳公转。\n多行\n答案", "inline multiline answers")
+        check(rendered(0) == "🌍__绕__公转。\n__", "hide mixed blanks")
+        check(rendered(1) == "🌍地球绕__公转。\n__", "first blank only")
+        check(rendered(2) == "🌍地球绕太阳公转。\n__", "second blank only")
+        check(rendered(3) == "🌍地球绕太阳公转。\n多行\n答案", "inline multiline answers")
         check(Cloze.spans("--\t【】 [  ] [错】 【未完").isEmpty, "literal punctuation")
         check(Deck.natural("a[b]\r\n\r\n问\n【答】")?.cards.count == 2, "no header batch import")
         check(Deck.natural("普通段落\n\n问\n【答】") == nil, "no accidental batch")

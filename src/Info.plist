@@ -8,8 +8,8 @@
 <key>CFBundleDisplayName</key><string>Enter</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>WhiteCurve</string>
-<key>CFBundleShortVersionString</key><string>3.5.1</string>
-<key>CFBundleVersion</key><string>56</string>
+<key>CFBundleShortVersionString</key><string>3.5.9</string>
+<key>CFBundleVersion</key><string>64</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>

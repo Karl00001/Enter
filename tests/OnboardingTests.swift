@@ -39,6 +39,318 @@ func runTests(_ c: Controller) {
                 exit(0)
             } catch { print("FAIL load"); exit(1) }
         }
+        if CommandLine.arguments.contains("--test-write-return") {
+            let w = c.window!, board = NSPasteboard.withUniqueName()
+            let sample = try! real.library.importCards((1...60).map { "Item \($0) [one] 【two】" },target:4)
+            let old = sample[19]
+            real.bringForward()
+            real.refresh()
+            real.choose(old.id)
+            real.enter()
+            Task { @MainActor in
+                func settle() async { try? await Task.sleep(for:.milliseconds(400)) }
+                @MainActor func newNote() {
+                    let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,
+                        timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:w.windowNumber,context:nil,
+                        characters:"n",charactersIgnoringModifiers:"n",isARepeat:false,keyCode:45)!
+                    check(c.key(event) == nil && real.writing, "Command-N starts editing")
+                }
+                func paste(_ body:String) {
+                    board.clearContents()
+                    board.setString(body,forType:.string)
+                    real.paste(board)
+                }
+                await settle()
+                guard let scroll = real.reviewScroll else { check(false,"scroll view");return }
+                let clip = scroll.contentView
+                @MainActor func back(_ text:String, _ y:CGFloat) async {
+                    await settle()
+                    check(real.current?.text == text && real.canReturnToReview && clip.bounds.minY > y + 800,"selected and scrolled to " + text)
+                    let point = NSPoint(x:w.contentView!.bounds.width-47,y:42)
+                    for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                        NSApp.sendEvent(NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                            windowNumber:w.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!)
+                    }
+                    await settle()
+                    check(real.current?.id == old.id && real.shown(old)==1 && !real.canReturnToReview,"button restores selection and partially revealed answer")
+                    check(abs(clip.bounds.minY-y)<2 && real.seen.isEmpty,"original scroll offset, no review counted")
+                }
+                newNote()
+                await settle()
+                real.blur()
+                await settle()
+                check(!real.canReturnToReview && real.notes.count==60,"cancel empty note")
+                paste("A [short] note.\nA [long] note.")
+                check(real.staged != nil && !real.canReturnToReview,"paste preview only")
+                real.cancel()
+                await settle()
+                check(!real.canReturnToReview && real.current?.id==old.id,"cancel pasted deck")
+                clip.scroll(to:NSPoint(x:0,y:905))
+                scroll.reflectScrolledClipView(clip)
+                let y = clip.bounds.minY
+                newNote()
+                await settle()
+                guard let editor = real.input else { check(false,"editor");return }
+                w.makeFirstResponder(editor)
+                editor.insertText("New note",replacementRange:NSRange(location:0,length:0))
+                real.ask()
+                await settle()
+                check(real.confirming && !real.canReturnToReview,"no return button before save")
+                real.submit()
+                await back("New note",y)
+                paste("Pasted text")
+                await settle()
+                real.ask()
+                real.submit()
+                await back("Pasted text",y)
+                paste("A [short] note.\nA [long] note.")
+                real.submit()
+                await back("A [short] note.",y)
+                check(real.notes.count == 64 && real.notes.last?.text == "A [long] note.", "all notes saved once")
+                board.releaseGlobally()
+                exit(0)
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--test-import-return") {
+            let w = c.window!
+            let base = root.deletingLastPathComponent().deletingLastPathComponent()
+            let file = base.appendingPathComponent("drop.txt")
+            try! Data("Dropped document".utf8).write(to:file)
+            let cards = base.appendingPathComponent("U.tsv")
+            try! Data("First\tAnswer\nSecond\tAnswer".utf8).write(to:cards)
+            let ids = try! real.library.importCards((1...54).map { "Review \($0) [one] 【two】" },target:3)
+            real.refresh()
+            real.choose(ids[19].id)
+            real.enter()
+            func after(_ next: @escaping @MainActor () -> Void) {
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.55,execute:next)
+            }
+            func upload(_ key: String, _ files: [URL]) {
+                if NSApp.keyWindow !== w { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true); wait(0.25) }
+                print("key window",NSApp.keyWindow === w,"issue",real.issue ?? "none")
+                real.testFileSelection = files
+                let e = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:w.windowNumber,context:nil,characters:key,charactersIgnoringModifiers:key,isARepeat:false,keyCode:key=="u" ? 32 : 31)!
+                check(c.key(e) == nil && (files.isEmpty || real.busy || real.confirming), "Command-" + key + " routed to import")
+            }
+            func clickBack() {
+                let p = NSPoint(x:w.contentView!.bounds.width-47,y:42)
+                for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                    NSApp.sendEvent(NSEvent.mouseEvent(with:type,location:p,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                        windowNumber:w.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!)
+                }
+            }
+            real.bringForward()
+            after {
+                let scroll = real.reviewScroll!, clip = scroll.contentView
+                clip.scroll(to:NSPoint(x:0,y:920))
+                scroll.reflectScrolledClipView(clip)
+                let y = clip.bounds.minY
+                func restored() {
+                    check(real.current?.id == ids[19].id && real.shown(ids[19]) == 1 && !real.canReturnToReview,"return restores partial cloze")
+                    print("scroll",y,clip.bounds.minY)
+                    check(abs(clip.bounds.minY-y)<2 && real.seen.isEmpty,"position restored, no review counted")
+                }
+                upload("u",[])
+                restored()
+                check(real.dropFiles([file]),"drop TXT")
+                after {
+                    check(real.confirming && !real.canReturnToReview,"no jump during confirmation")
+                    real.submit()
+                    after {
+                        check(real.canReturnToReview && real.current?.text == "Dropped document","jump to dropped note")
+                        shot("arrow",settle:false)
+                        clickBack()
+                        after {
+                            restored()
+                            upload("u",[cards])
+                            after {
+                                check(real.staged != nil && real.confirming,"deck preview")
+                                real.submit()
+                                after {
+                                    check(real.canReturnToReview && real.notes.count == 57 && real.current?.text.hasPrefix("First") == true,"Command-U selects first imported card")
+                                    clickBack()
+                                    after {
+                                        restored()
+                                        upload("o",[file])
+                                        after {
+                                            check(real.confirming,"Command-O still opens files")
+                                            real.submit()
+                                            after {
+                                                check(real.canReturnToReview,"Command-O supports return")
+                                                clickBack()
+                                                after { restored(); exit(0) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--test-quick") {
+            let w = c.window!, pb = NSPasteboard.withUniqueName()
+            let list = (1...60).map { "Note \($0) [one] 【two】" }
+            let ids = try! real.library.importCards(list, target: 3)
+            real.refresh()
+            real.choose(ids[19].id)
+            real.enter()
+            preferences.set(true,forKey:Notebook.progressKey)
+            func after(_ next: @escaping @MainActor () -> Void) {
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.55,execute:next)
+            }
+            @MainActor func add(_ text: String) {
+                pb.clearContents()
+                pb.setString(text, forType:.string)
+                var err: NSString?
+                c.addToEnter(pb,userData:nil,error:&err)
+                check(err == nil && real.current?.text == text,"selected new note")
+            }
+            after {
+                guard let scroll = real.reviewScroll else { check(false,"review scroll view"); return }
+                let clip = scroll.contentView
+                clip.scroll(to: NSPoint(x: 0,y:970))
+                scroll.reflectScrolledClipView(clip)
+                let start = clip.bounds.minY
+                check(start > 0 && real.shown(ids[19]) == 1 && !real.canReturnToReview, "start mid-page with a partial answer")
+                shot("original",settle:false)
+                add("First quick addition")
+                after {
+                    shot("jump",settle:false)
+                    check(real.canReturnToReview && clip.bounds.minY > start + 1200, "jump down a long list")
+                    add("Second quick addition")
+                    after {
+                        let point = NSPoint(x:w.contentView!.bounds.width-51,y:49)
+                        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                            NSApp.sendEvent(NSEvent.mouseEvent(with:type, location:point, modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                                windowNumber:w.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!)
+                        }
+                        after {
+                            shot("returned",settle:false)
+                            check(real.current?.id == ids[19].id && real.shown(ids[19]) == 1 && !real.canReturnToReview,"button restores selection and answer")
+                            print("position",start,clip.bounds.minY)
+                            check(abs(clip.bounds.minY-start)<2 && real.notes.count == 62 && real.seen.isEmpty,"scroll position restored, no count change")
+                            real.draft = "unsaved draft"
+                            real.find(); real.query = "Note"
+                            add("After search")
+                            check(!real.finding && real.draft == "unsaved draft","draft preserved")
+                            real.returnToReview()
+                            let file = root.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Quick.txt")
+                            try! Data("File quick addition".utf8).write(to:file)
+                            pb.clearContents();pb.writeObjects([file as NSURL])
+                            var err: NSString?
+                            c.addToEnter(pb,userData:nil,error:&err)
+                            check(err == nil && real.current?.text == "File quick addition" && real.canReturnToReview,"file quick add")
+                            pb.releaseGlobally()
+                            exit(0)
+                        }
+                    }
+                }
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--test-complete") {
+            let w = c.window!
+            let source = root.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("keep.pdf")
+            let bytes = Data("test".utf8)
+            try! bytes.write(to: source)
+            let first = try! real.library.make("Keep [this] 【note】", target: 7, attachments: [.file(source)])
+            _ = try! real.library.make("Next", target: 3, attachments: [])
+            real.refresh()
+            real.choose(first.id)
+            func send(_ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = [], repeated: Bool = false) {
+                NSApp.sendEvent(NSEvent.keyEvent(with:.keyDown, location:.zero, modifierFlags:flags, timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:w.windowNumber,context:nil,characters:chars,charactersIgnoringModifiers:chars,isARepeat:repeated,keyCode:code)!)
+                wait(0.08)
+            }
+            if NSApp.keyWindow !== w { w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true); wait(0.25) }
+            send(36, "\r")
+            check(real.shown(first) == 1, "partial cloze")
+            send(51, "\u{7f}")
+            send(51, "\u{7f}", repeated:true)
+            check(real.progress == "1/2" && real.current?.text == "Next", "Delete finishes once, held key leaves next note alone")
+            let loaded = try! Library(root: root).load()
+            let stored = loaded.first { $0.id == first.id }!
+            check(loaded.count == 2 && stored.remaining == 0 && stored.count == 0 && stored.text == first.text, "persistent completion, no extra reviews")
+            check((try? Data(contentsOf: real.library.file(first.files[0]))) == bytes && (try? Data(contentsOf:source)) == bytes, "original and copied files intact")
+            send(6,"z",.command)
+            check(real.current?.remaining == 7 && real.progress == "2/2","Command-Z restores count")
+            real.selectAllRows()
+            send(117,"\u{f728}")
+            check(real.progress == "0/2" && real.notes.allSatisfy(\.completed), "forward Delete and multiselect")
+            real.undo()
+            check(real.rows.count == 2 && real.progress == "2/2","undo multiselect")
+            real.choose(first.id)
+            send(51,"\u{7f}")
+            real.find(); real.query = "Keep"
+            check(real.matches.first?.completed == true, "completed item searchable")
+            real.adjustCurrent(1)
+            check(real.rows.count == 2 && real.progress == "2/2","search and plus reactivate")
+            real.closeFind()
+            real.focus(); wait(0.2)
+            guard let editor = real.input, w.makeFirstResponder(editor) else { check(false, "focus editor"); return }
+            editor.insertText("abc",replacementRange:NSRange(location:NSNotFound,length:0))
+            send(51,"\u{7f}")
+            check(real.draft == "ab" && real.rows.count == 2, "Delete edits text normally")
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--test-drop") {
+            let target = c.window!
+            let base = root.deletingLastPathComponent().deletingLastPathComponent()
+            let source = base.appendingPathComponent("drop-test.txt")
+            try! Data("A quick [test].".utf8).write(to: source)
+            let board = NSPasteboard.withUniqueName()
+            board.writeObjects([source as NSURL])
+            let other = try! c.shelf.create("Second")
+            try! c.openBook(other)
+            wait(0.3)
+            let front = c.window!
+            check(front !== target && front.isKeyWindow, "second notebook active")
+            real.targetFile(board)
+            real.targetFile(nil)
+            wait(0.5)
+            check(front.isKeyWindow && NSApp.orderedWindows.first === front, "passing over a window does not raise it")
+            real.targetFile(board)
+            wait(0.55)
+            check(NSApp.orderedWindows.first === target && front.isKeyWindow, "hover orders target forward without taking keys")
+            let helper = Process()
+            if let path = ProcessInfo.processInfo.environment["ENTER_DROP_SOURCE"] {
+                helper.executableURL = URL(fileURLWithPath:path)
+                try! helper.run()
+                wait(0.6)
+                if let app = NSRunningApplication(processIdentifier:helper.processIdentifier) {
+                    NSApp.yieldActivation(to:app)
+                    _ = app.activate(options:[])
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.9) {
+                if helper.isRunning {
+                    check(!NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == helper.processIdentifier, "another app is in front")
+                }
+                check(!real.dropFiles([URL(string:"https://example.com")!]), "ignore web link")
+                check(real.dropFiles([source]), "drop accepted by background notebook")
+                DispatchQueue.main.asyncAfter(deadline:.now()+1.0) {
+                    print("front", NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1,"self",getpid(),"active",NSApp.isActive,"key",target.isKeyWindow,"book",c.book === real,"ordered",NSApp.orderedWindows.first === target)
+                    check(NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() &&
+                          target.isKeyWindow && c.book === real, "activate Enter and correct window")
+                    check(real.confirming && real.ready && !real.dropFiles([source]), "import ready and duplicate blocked")
+                    check(real.notes.isEmpty && FileManager.default.fileExists(atPath:source.path), "no implicit save or move")
+                    board.releaseGlobally()
+                    if helper.isRunning { helper.terminate() }
+                    NSApp.sendEvent(NSEvent.keyEvent(with:.keyDown, location:.zero, modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                        windowNumber:target.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!)
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.8) {
+                        check(real.notes.count == 1 && !real.confirming, "Return saves to target notebook")
+                        exit(0)
+                    }
+                }
+            }
+            return
+        }
         if CommandLine.arguments.contains("--test-files") {
             do {
                 let base = root.deletingLastPathComponent().deletingLastPathComponent()
@@ -82,6 +394,77 @@ func runTests(_ c: Controller) {
                 preferences.set("zh",forKey:"InterfaceLanguage")
                 check(zh.contains("每行一条，不加项目符号、序号或额外说明") && en.contains("without bullets, numbering") && en.contains("key ideas") && en.contains("[]") && en.allSatisfy(\.isASCII) && !en.contains("`"),"localized plain prompts")
             } catch { print(error); exit(2) }
+            return
+        }
+        if CommandLine.arguments.contains("--test-progress") {
+            let w = c.window!
+            let a = try! real.library.make("After [that talk], I found a 【new habit】.",target:1,attachments:[])
+            _ = try! real.library.make("Earth orbits the [Sun].",target:2,attachments:[])
+            real.refresh()
+            real.choose(a.id)
+            func progressItem() -> NSMenuItem {
+                NSApp.mainMenu!.items.first { $0.title == "显示" }!.submenu!.item(withTitle:"本轮复习进度")!
+            }
+            func press() {
+                NSApp.sendEvent(NSEvent.keyEvent(with:.keyDown, location:.zero, modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                    windowNumber:w.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!)
+                wait(0.09)
+            }
+            func click() {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    NSApp.sendEvent(NSEvent.mouseEvent(with:type, location:NSPoint(x:140,y:w.contentView!.bounds.height-104),
+                        modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:w.windowNumber,
+                        context:nil,eventNumber:0,clickCount:1,pressure:1)!)
+                }
+                wait(0.43)
+            }
+            check(progressItem().state == .off && real.progress == "2/2","default off, initial round")
+            let other = try! c.shelf.create("词汇")
+            c.menu()
+            func notebooks() -> NSMenu {
+                let menu = NSApp.mainMenu!.item(withTitle: "笔记本")!.submenu!
+                let stop = Timer(timeInterval: 0.12, repeats: false) { _ in menu.cancelTracking() }
+                RunLoop.main.add(stop, forMode: .eventTracking)
+                menu.popUp(positioning:nil, at:NSPoint(x:30,y:50), in:w.contentView)
+                print(menu.items.map(\.title))
+                return menu
+            }
+            check(notebooks().item(withTitle:"词汇（0 条）") != nil, "empty notebook count")
+            _ = try! Library(root:other).make("一条 [笔记]", target: 1, attachments: [])
+            check(notebooks().item(withTitle:"词汇（1 条）") != nil, "closed notebook count refresh")
+            shot("off")
+            c.toggleProgress(progressItem())
+            c.menu()
+            check(progressItem().state == .on && preferences.bool(forKey:Notebook.progressKey),"menu restores progress")
+            shot("hidden")
+            press()
+            check(real.shown(a) == 1 && real.progress == "2/2","first Return")
+            shot("partial")
+            click()
+            check(real.shown(a) == 2 && real.current?.count == 0,"click reveals all from partial")
+            shot("all")
+            click()
+            check(real.shown(a) == 0,"click hides all")
+            press(); press()
+            check(real.shown(a) == 2 && real.progress == "2/2" && real.current?.count == 0,"second Return reveals last")
+            press()
+            check(real.progress == "1/2" && real.seen.contains(a.id),"third Return counts once")
+            shot("reviewed")
+            real.undo()
+            check(real.shown(a) == 0 && real.progress == "2/2","undo resets card and progress")
+            press(); press(); press(); press(); press()
+            check(real.progress == "0/2","round complete")
+            real.finishSession()
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.5) {
+                check(real.progress == "1/1","new round excludes completed notes")
+                check(notebooks().item(withTitle:"笔记本（2 条）")?.state == .on, "notebook total includes completed items")
+                let entry = notebooks().item(withTitle:"词汇（1 条）")!
+                c.switchBook(entry)
+                check(c.book.library.root.path == other.path && c.book.notes.count == 1, "switch by URL with count")
+                c.toggleProgress(progressItem())
+                check(progressItem().state == .off && !preferences.bool(forKey:Notebook.progressKey),"disable")
+                exit(0)
+            }
             return
         }
         if CommandLine.arguments.contains("--test-focus") {
