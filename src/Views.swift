@@ -770,6 +770,13 @@ private struct ReviewFocus: AnimatableModifier {
     }
 }
 
+private struct RowFrames: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
 struct Notebook: View {
     static let focusKey = "ReviewFocusMode"
     static let progressKey = "ShowRoundProgress"
@@ -829,7 +836,12 @@ struct Notebook: View {
                             let amount = soften && !active ? 1.0 : 0.0
                             NoteRow(book: book, note: n, active: active)
                                 .modifier(ReviewFocus(strength: amount, immediate: immediate, target: amount))
-                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.36), value: active)
+                                .animation(reduceMotion || book.stepAnchor != nil ? nil : .easeInOut(duration: 0.36), value: active)
+                                .background {
+                                    GeometryReader { row in
+                                        Color.clear.preference(key: RowFrames.self, value: [n.id: row.frame(in: .scrollView)])
+                                    }
+                                }
                                 .animation(reduceMotion ? nil : .easeInOut(duration: focusing ? 0.85 : 0.36),
                                            value: focusing)
                                 .padding(.vertical, PageLayout.ruleGap)
@@ -857,20 +869,32 @@ struct Notebook: View {
                         .clipped()
                 }
             }
+            .onPreferenceChange(RowFrames.self) { frames in
+                book.rowFrames = frames
+            }
             .onChange(of: book.locatedResult) { _, id in
                 if let id { DispatchQueue.main.async { reader.scrollTo(id) } }
             }
             .onChange(of: book.current?.pinnedAt) { _, _ in
-                if let id = selected { DispatchQueue.main.async { reader.scrollTo(id) } }
+                if book.stepAnchor == nil, let id = selected { DispatchQueue.main.async { reader.scrollTo(id) } }
             }
             .onChange(of: selected) { _, id in
                 let position = book.restoreOffset
                 book.restoreOffset = nil
                 guard let id else { return }
+                if book.stepAnchor?.id == id, position == nil {
+                    if book.rowFrames[id] == nil { reader.scrollTo(id) }
+                    else { book.alignStep(id) }
+                    DispatchQueue.main.async {
+                        guard book.stepAnchor?.id == id else { return }
+                        if book.rowFrames[id] != nil { book.alignStep(id) }
+                        book.stepAnchor = nil
+                    }
+                    return
+                }
                 DispatchQueue.main.async {
                     guard book.current?.id == id else { return }
-                    reader.scrollTo(id, anchor: book.centerOnStep == id && position == nil ? .center : nil)
-                    book.centerOnStep = nil
+                    reader.scrollTo(id)
                     guard let position, position.id == id else { return }
                     DispatchQueue.main.async {
                         guard book.current?.id == id, let scroll = book.reviewScroll else { return }

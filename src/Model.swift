@@ -130,7 +130,7 @@ final class Book: ObservableObject {
     func choose(_ id: UUID?) { choose(Cursor(id: id, anchor: id)) }
     private func choose(_ cursor: Cursor, revealing: (id: UUID, count: Int)? = nil) {
         blur()
-        centerOnStep = nil
+        stepAnchor = nil
         (review, revealed, counter) = (cursor, revealing, nil)
     }
     func select(_ n: Note, flags: NSEvent.ModifierFlags, flip: Bool = true, all: Bool = false) {
@@ -145,15 +145,33 @@ final class Book: ObservableObject {
         }
     }
     func selectAllRows() { if let n = finding ? match : current { select(n, flags: [], all: true) } }
-    var centerOnStep: UUID?
+    // Keep the top of the selection at its previous viewport position, even for wrapped text.
+    var rowFrames: [UUID: CGRect] = [:]
+    var stepAnchor: (id: UUID, y: CGFloat)?
+    func alignStep(_ id: UUID) {
+        guard let anchor = stepAnchor, anchor.id == id, let frame = rowFrames[id],
+              let scroll = reviewScroll else { return }
+        let clip = scroll.contentView
+        var bounds = clip.bounds
+        bounds.origin.y += frame.minY - anchor.y
+        let origin = clip.constrainBoundsRect(bounds).origin
+        guard abs(origin.y - clip.bounds.minY) >= 0.5 else { return }
+        clip.scroll(to: origin)
+        scroll.reflectScrolledClipView(clip)
+    }
     func step(_ delta: Int, extending: Bool = false) {
         let list = finding ? matches : rows
         guard !list.isEmpty else { return }
         let i = (finding ? search : review).index(list) + delta
         let next = list[finding && !extending ? (i + list.count) % list.count : min(max(i, 0), list.count-1)]
         let keep = finding && !extending && matchCounter != nil
+        let previous = review.id
+        let y = stepAnchor?.y ?? previous.flatMap { rowFrames[$0]?.minY }
         select(next, flags: extending ? .shift : [], flip: false)
-        if !finding { centerOnStep = next.id }
+        if !finding, !isPractice, previous != next.id, let y, let scroll = reviewScroll,
+           y >= 0, y < scroll.contentSize.height - PageLayout.minimumLine {
+            stepAnchor = (next.id, y)
+        }
         if keep { matchCounter = next.id }
     }
     func stopMatchAdjustment() { (navigatingMatches, matchCounter) = (false, nil) }

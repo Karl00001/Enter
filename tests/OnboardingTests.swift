@@ -395,23 +395,47 @@ func runTests(_ c: Controller) {
             return
         }
         if CommandLine.arguments.contains("--test-center") {
-            let sample = try! real.library.importCards((1...60).map { "Line \($0) [answer]" },target:3)
+            let sample = try! real.library.importCards((1...60).map {
+                "Line \($0) [answer]" + String(repeating:"\nMore text", count:$0 % 4)
+            },target:3)
             real.refresh()
             real.choose(sample[24].id)
             real.bringForward()
             Task { @MainActor in
-                func settle() async { try? await Task.sleep(for:.milliseconds(450)) }
+                func settle() async { try? await Task.sleep(for:.milliseconds(300)) }
                 await settle()
-                var offsets = [CGFloat]()
-                for direction in [1,1,1,-1,-1] {
-                    real.step(direction)
+                let scroll = real.reviewScroll!, clip = scroll.contentView
+                func top() -> CGFloat { real.rowFrames[real.current!.id]?.minY ?? -1000 }
+                for y: CGFloat in [40, 520, 130, 294] {
+                    clip.scroll(to: NSPoint(x:0,y:clip.bounds.minY+top()-y))
+                    scroll.reflectScrolledClipView(clip)
                     await settle()
-                    offsets.append(real.reviewScroll!.contentView.bounds.minY)
+                    print("Start",top(),clip.bounds.minY)
+                    check(abs(top()-y)<2,"manual position")
+                    for direction in [1,1,1,-1,-1,-1] {
+                        real.step(direction)
+                        try? await Task.sleep(for:.milliseconds(65))
+                        print("Row",top(),clip.bounds.minY)
+                        if y == 294 && direction == 1 {
+                            shot("step-\(real.current!.text.prefix(7))",settle:false)
+                        }
+                        await settle()
+                        check(abs(top()-y)<2,"selection stays put across different heights")
+                    }
                 }
-                print("Scroll offsets", offsets)
-                let gap = offsets[1] - offsets[0]
-                check(gap > 10 && abs(offsets[2]-offsets[1]-gap) < 2 &&
-                      abs(offsets[3]-offsets[1]) < 2 && abs(offsets[4]-offsets[0]) < 2, "one row per step in both directions")
+                for _ in 0..<8 {
+                    real.step(1)
+                    try? await Task.sleep(for:.milliseconds(45))
+                }
+                await settle()
+                check(abs(top()-294)<2,"held arrow")
+                for (index, delta) in [(0,-1),(59,1)] {
+                    real.choose(sample[index].id)
+                    await settle()
+                    real.step(delta)
+                    await settle()
+                    check(real.current?.id == sample[index].id && real.stepAnchor == nil, "stop at edge")
+                }
                 exit(0)
             }
             return
