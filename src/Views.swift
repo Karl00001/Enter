@@ -547,12 +547,110 @@ enum RowMarker {
     func fill(dark: Bool) -> Color { color.opacity(dark ? 0.23 : self == .pin ? 0.13 : 0.17) }
 }
 
+private struct ReadingTarget: Equatable {
+    let id: UUID
+    let count: Int
+    let answer: Bool
+    let y: CGFloat
+}
+private struct ReadingPosition: PreferenceKey {
+    static let defaultValue: [ReadingTarget] = []
+    static func reduce(value: inout [ReadingTarget], nextValue: () -> [ReadingTarget]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+extension Book {
+    // Both measurements use the new layout, since revealing a word may reflow several lines.
+    static func readingShift(answer: CGFloat, next: CGFloat?, height: CGFloat, size: CGFloat) -> CGFloat {
+        let margin = min(height * 0.12, size * 1.8)
+        guard let next else {
+            return answer >= margin && answer <= height - margin ? 0 : answer - height * 0.30
+        }
+        if next < margin { return next - height * 0.30 }
+        if next <= height * 0.65 { return 0 }
+        let ideal = next - height * 0.30
+        let limit = answer - margin
+        // Reduce travel if the previous answer would disappear above the viewport.
+        if next - limit <= height - margin { return max(0, min(ideal, limit)) }
+        return ideal
+    }
+
+    @MainActor func scrollReading(from start: CGFloat, shift: CGFloat, pause: Bool, reduceMotion: Bool) {
+        guard let scroll = reviewScroll else { return }
+        stopReadingScroll()
+        let clip = scroll.contentView
+        func move(_ y: CGFloat) {
+            var bounds = clip.bounds
+            bounds.origin.y = y
+            let point = clip.constrainBoundsRect(bounds).origin
+            if abs(point.y - clip.bounds.minY) > 0.25 {
+                clip.scroll(to: point)
+                scroll.reflectScrolledClipView(clip)
+            }
+        }
+        move(start)
+        var destination = clip.bounds
+        destination.origin.y = start + shift
+        let end = clip.constrainBoundsRect(destination).origin.y
+        guard abs(end - clip.bounds.minY) > 0.5 else { return }
+        let begin = CACurrentMediaTime() + (pause ? 0.45 : 0)
+        let tick: @MainActor @Sendable (Timer) -> Void = { [weak self] timer in
+            guard let self, self.readingTimer === timer, scroll.window != nil else { timer.invalidate(); return }
+            let t = reduceMotion ? 1 : min(1, max(0, (CACurrentMediaTime() - begin) / 0.25))
+            move(start + (end - start) * t * t * (3 - 2 * t))
+            if t >= 1 { self.stopReadingScroll() }
+        }
+        let timer = Timer(fire: Date(timeIntervalSinceNow: pause ? 0.45 : 0), interval: 1.0 / 120, repeats: true) { timer in
+            MainActor.assumeIsolated { tick(timer) }
+        }
+        readingTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+}
+
 struct NoteRow: View {
     @AppStorage(Highlights.wordHintsKey, store: preferences) private var wordHints = false
     @ObservedObject var book: Book
     let note: Note
     let active: Bool
     @Environment(\.colorScheme) private var scheme
+    private func line(_ text: AttributedString) -> some View {
+        Text(text).font(Font(PageType.font(book.typeSize))).lineSpacing(book.typeSize * 0.35)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: PageLayout.minimumLine, alignment: .leading)
+    }
+    private var passage: some View {
+        let count = book.shown(note)
+        let current = active && book.review.ids.count < 2
+        let dark = scheme == .dark
+        let text = Highlights.cloze(note, revealed: count, dark: dark, hints: wordHints)
+        let paragraphs = text.characters.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
+        let measuring = current && note.hasBlanks && count > 0
+        let next = measuring ? text.runs.first { $0.foregroundColor == .gray }?.range : nil
+        let answer = measuring ? text.runs.last { $0.foregroundColor != nil && $0.foregroundColor != .gray }?.range : nil
+        return VStack(alignment: .leading, spacing: 28) {
+            ForEach(paragraphs.indices, id: \.self) { i in
+                let part = paragraphs[i]
+                line(AttributedString(text[part.startIndex..<part.endIndex]))
+                    .background(alignment: .topLeading) {
+                        ForEach([false,true], id: \.self) { isAnswer in
+                            if let target = isAnswer ? answer : next,
+                               target.lowerBound >= part.startIndex, target.lowerBound < part.endIndex {
+                                line(AttributedString(text[part.startIndex..<min(target.upperBound,part.endIndex)]))
+                                    .hidden().accessibilityHidden(true)
+                                    .overlay {
+                                        GeometryReader { proxy in
+                                            Color.clear.preference(key: ReadingPosition.self, value: [ReadingTarget(
+                                                id: note.id, count: count, answer: isAnswer, y: proxy.frame(in: .scrollView).maxY)])
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
     private func selectRow() {
         book.select(note, flags: book.clickFlags)
     }
@@ -560,10 +658,7 @@ struct NoteRow: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 if !note.text.isEmpty {
-                    Text(Highlights.cloze(note, revealed: book.shown(note), dark: scheme == .dark, hints: wordHints))
-                        .font(Font(PageType.font(book.typeSize))).lineSpacing(book.typeSize * 0.28)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, minHeight: PageLayout.minimumLine, alignment: .leading)
+                    passage
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { if let name = note.textFile { book.open(note, name) } }
                         .help(note.hasBlanks ? tr("按回车逐个揭晓，点按已选条目全部显示或隐藏", "Press Return to reveal one answer at a time. Click the selected note to show or hide all.") : "")
@@ -870,6 +965,22 @@ struct Notebook: View {
                         .clipped()
                 }
             }
+            .onPreferenceChange(ReadingPosition.self) { positions in
+                guard let request = book.followBlank, let scroll = book.reviewScroll,
+                      let note = book.current, note.id == request.id,
+                      let answer = positions.first(where: { $0.answer && $0.id == request.id && $0.count == book.shown(note) })
+                else { return }
+                let clip = scroll.contentView.bounds
+                let delta = clip.minY - request.offset
+                let last = answer.y + delta
+                let next = positions.first { !$0.answer && $0.id == answer.id && $0.count == answer.count }.map { $0.y + delta }
+                let shift = Book.readingShift(answer: last, next: next, height: clip.height, size: book.typeSize)
+                let pause = last > 0 && last <= clip.height && last - shift < 0
+                DispatchQueue.main.async {
+                    guard book.followBlank?.token == request.token, book.current?.id == request.id else { return }
+                    book.scrollReading(from: request.offset, shift: shift, pause: pause, reduceMotion: reduceMotion)
+                }
+            }
             .onPreferenceChange(RowFrames.self) { frames in
                 book.rowFrames = frames
             }
@@ -989,10 +1100,10 @@ struct Notebook: View {
             settled = true
         }
         .onReceive(NotificationCenter.default.publisher(for: Self.scrolled)) { event in
-            if let w = event.object as? NSWindow, w === book.window { peek() }
+            if let w = event.object as? NSWindow, w === book.window { book.stopReadingScroll(); peek() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { event in
-            if let scroll = event.object as? NSScrollView, scroll.window === book.window { peek() }
+            if let scroll = event.object as? NSScrollView, scroll.window === book.window { book.stopReadingScroll(); peek() }
         }
         .onReceive(NotificationCenter.default.publisher(for: Self.navigated, object: book)) { _ in
             guard reviewing else { return }
@@ -1000,7 +1111,7 @@ struct Notebook: View {
             endPeek()
         }
         .onChange(of: reviewing) { _, _ in immediate = false; endPeek() }
-        .onDisappear { endPeek(); book.targetFile(nil) }
+        .onDisappear { book.stopReadingScroll(); endPeek(); book.targetFile(nil) }
         .background(scheme == .dark ? Color.black : PageLayout.paper)
         .tint(ink)
         .overlay {

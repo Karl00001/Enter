@@ -1,5 +1,6 @@
 #if TESTING
 import AppKit
+import SwiftUI
 func runTests(_ c: Controller) {
     let real = c.book!
     let root = real.library.root
@@ -394,6 +395,74 @@ func runTests(_ c: Controller) {
             } catch { print(error); exit(2) }
             return
         }
+        if CommandLine.arguments.contains("--test-reading") {
+            preferences.set(true,forKey: Highlights.wordHintsKey)
+            let body = "Our [green campus] project starts today.\nWe [plant] trees.\n" +
+                String(repeating: "Students take care of plants around the school. ", count: 32) +
+                "The garden is [beautiful].\n" +
+                String(repeating: "Check the leaves and water the roses.\n",count:20) +
+                "The last [flower] bloomed."
+            let card = try! real.library.make(body,target:2,attachments:[])
+            real.refresh()
+            real.choose(card.id)
+            real.bringForward()
+            for dark in [false,true] {
+                let value = Highlights.cloze(card, revealed: 1, dark: dark, hints:true)
+                let colors = value.runs.compactMap { $0.foregroundColor }
+                check(colors.count == 5 && colors.dropFirst().allSatisfy { $0 == .gray }, "current and future blanks")
+            }
+            Task { @MainActor in
+                func settle() async { try? await Task.sleep(for:.milliseconds(500)) }
+                await settle()
+                let clip = real.reviewScroll!.contentView
+                @MainActor func y() -> CGFloat { clip.bounds.minY }
+                let initial = y()
+                @MainActor func advance() { Notebook.navigate(real,real.enter) }
+                check(Book.readingShift(answer: 220, next: 390, height: 600, size: 20) == 0, "hold at 65 percent")
+                check(Book.readingShift(answer: 350, next: 420, height: 600, size: 20) == 240, "move to 30 percent")
+                let shift = Book.readingShift(answer: 150, next: 440, height: 600, size: 20)
+                check(150-shift >= 36 && 440-shift <= 564, "both lines fit")
+                advance()
+                await settle()
+                check(abs(y()-initial)<2, "stay on same line")
+                advance()
+                await settle()
+                check(abs(y()-initial)<2, "nearby paragraph stays put")
+                shot("near",settle:false)
+                advance()
+                try? await Task.sleep(for:.milliseconds(210))
+                check(abs(y()-initial)<2,"distant blank waits for previous answer")
+                await settle()
+                await settle()
+                print("after distant reveal",y())
+                check(y() > initial + 100 && real.readingTimer == nil, "finish distant scroll")
+                shot("second",settle:false)
+                let second = y()
+                real.scrollReading(from:second,shift:240,pause:false,reduceMotion:false)
+                try? await Task.sleep(for:.milliseconds(115))
+                let halfway = y()
+                print("mid-animation",halfway-second)
+                check(halfway > second + 1 && halfway < second + 239,"smooth scroll")
+                NotificationCenter.default.post(name: Notebook.scrolled, object:c.window!)
+                await settle()
+                check(abs(y()-halfway)<2 && real.readingTimer == nil, "manual scroll takes over")
+                real.scrollReading(from:y(),shift:100,pause:false,reduceMotion:false)
+                real.scrollReading(from:y(),shift:second-y(),pause:false,reduceMotion:false)
+                await settle()
+                check(abs(y()-second)<2,"last scroll replaces earlier one")
+                advance()
+                await settle()
+                await settle()
+                check(y() > second + 100 && real.seen.isEmpty, "follow next paragraph without review")
+                advance()
+                await settle()
+                check(real.shown(card) == 5 && real.seen.isEmpty, "last answer still visible")
+                advance()
+                check(real.seen.contains(card.id), "review finishes once")
+                exit(0)
+            }
+            return
+        }
         if CommandLine.arguments.contains("--test-word-hints") {
             let card = try! real.library.make("[New York]【你好】[don't panic] [日本語] [été déjà] [中AI文]",target:2,attachments:[])
             real.refresh()
@@ -406,28 +475,28 @@ func runTests(_ c: Controller) {
                     hints: preferences.bool(forKey: Highlights.wordHintsKey)).characters)
             }
             wait(0.35)
-            check(menuItem().state == .off && rendered() == "_______________ _____ _____ _____","default single blank")
+            check(menuItem().state == .off && rendered() == "____________ ____ ____ ____","default single blank")
             shot("default")
             c.toggleWordHints(menuItem())
             c.menu()
-            check(menuItem().state == .on && rendered() == "_____ _____ __ __ _____'_____ _____ __ __ __ _____ _____ __ _____ __","multilingual hints and menu state")
+            check(menuItem().state == .on && rendered() == "____ ____ __ __ ____'____ ____ __ __ __ ____ ____ __ ____ __","multilingual hints and menu state")
             var numbers = card
             numbers.text = "[1949] [3.14] [100%] [2026年] [12:30] [42 km] 【你好，世界！】 [−1,234.50] [１２３]"
             func mask(_ count: Int, _ hints: Bool) -> String {
                 String(Highlights.cloze(numbers, revealed: count, dark: false, hints: hints).characters)
             }
-            check(mask(0,true) == "____ _.__ ___% ____ __ __:__ __ _____ __ __，__ __！ −_,___.__ ___", "digits and punctuation")
-            check(mask(0,false) == Array(repeating:"_____", count:9).joined(separator:" "), "default after toggling")
+            check(mask(0,true) == "____ _.__ ___% ____ __ __:__ __ ____ __ __，__ __！ −_,___.__ ___", "digits and punctuation")
+            check(mask(0,false) == Array(repeating:"____", count:9).joined(separator:" "), "default after toggling")
             check(mask(2,true).hasPrefix("1949 3.__ ___%"), "digits reveal in runs")
             shot("hints")
             real.enter()
-            check(rendered().hasPrefix("New _____ __ __") && real.shown(card) == 1,"one word per Return")
+            check(rendered().hasPrefix("New ____ __ __") && real.shown(card) == 1,"one word per Return")
             real.enter()
             check(rendered().hasPrefix("New York__ __"),"next word")
             real.enter()
             check(rendered().hasPrefix("New York你 __") && real.seen.isEmpty,"one character per Return")
             c.toggleWordHints(menuItem())
-            check(rendered().hasPrefix("New York__________") && real.shown(card) == 1,"toggle while reviewing")
+            check(rendered().hasPrefix("New York________") && real.shown(card) == 1,"toggle while reviewing")
             c.toggleWordHints(menuItem())
             real.select(card, flags: [])
             check(real.shown(card) == card.answerCount && rendered().hasPrefix("New York你好don't panic"),"click reveals all")

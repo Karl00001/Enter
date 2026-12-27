@@ -59,12 +59,12 @@ enum Cloze {
                 result[result.count - 1].range.length += length
                 if kind == .digit { result[result.count - 1].mask += "_" }
             } else {
-                let mask = kind == .digit ? "_" : kind == .character ? "__" : "_____"
+                let mask = kind == .digit ? "_" : kind == .character ? "__" : "____"
                 result.append(Part(range: NSRange(location: offset, length: length), mask: mask))
             }
             previous = kind
         }
-        return result.isEmpty ? [Part(range: inside, mask: "_____")] : result
+        return result.isEmpty ? [Part(range: inside, mask: "____")] : result
     }
 
     static func validCard(_ text: String) -> Bool {

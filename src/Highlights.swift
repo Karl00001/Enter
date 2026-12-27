@@ -107,7 +107,7 @@ enum Highlights {
             let before = NSRange(location: cursor, length: span.location - cursor)
             output += slice(before)
             let inside = NSRange(location: span.location + 1, length: span.length - 2)
-            let parts = hints ? note.$text.parts[index] : [Cloze.Part(range: inside, mask: "_____")]
+            let parts = hints ? note.$text.parts[index] : [Cloze.Part(range: inside, mask: "____")]
             if hints && remaining < 0 && before.length == 0 {
                 output += AttributedString(" ")
             }
@@ -123,7 +123,9 @@ enum Highlights {
                     answer.foregroundColor = Color(.sRGB, red: 1, green: 0, blue: 0)
                     output += answer
                 } else {
-                    output += AttributedString(part.mask)
+                    var blank = AttributedString(part.mask)
+                    blank.foregroundColor = .gray
+                    output += blank
                 }
                 remaining -= 1
                 start = NSMaxRange(part.range)

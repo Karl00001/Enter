@@ -136,6 +136,7 @@ final class Book: ObservableObject {
     private func choose(_ cursor: Cursor, revealing: (id: UUID, count: Int, hints: Bool)? = nil) {
         blur()
         stepAnchor = nil
+        stopReadingScroll()
         (review, revealed, counter) = (cursor, revealing, nil)
     }
     func select(_ n: Note, flags: NSEvent.ModifierFlags, flip: Bool = true, all: Bool = false) {
@@ -151,6 +152,13 @@ final class Book: ObservableObject {
     }
     func selectAllRows() { if let n = finding ? match : current { select(n, flags: [], all: true) } }
     // Keep the top of the selection at its previous viewport position, even for wrapped text.
+    var followBlank: (id: UUID, token: UUID, offset: CGFloat)?
+    var readingTimer: Timer?
+    func stopReadingScroll() {
+        followBlank = nil
+        readingTimer?.invalidate()
+        readingTimer = nil
+    }
     var rowFrames: [UUID: CGRect] = [:]
     var stepAnchor: (id: UUID, y: CGFloat)?
     func alignStep(_ id: UUID) {
@@ -308,8 +316,9 @@ final class Book: ObservableObject {
         else if focused { blur() }
         else if review.ids.count < 2, let n = current, shown(n) < n.answerCount {
             choose(Cursor(id: n.id, anchor: n.id), revealing: (n.id, shown(n) + 1, preferences.bool(forKey: Highlights.wordHintsKey)))
+            followBlank = (n.id, UUID(), reviewScroll?.contentView.bounds.minY ?? 0)
         }
-        else { apply(counting: true) { $0.count += 1 } }
+        else { stopReadingScroll(); apply(counting: true) { $0.count += 1 } }
     }
 
     var library: Library, inbox: InboxMonitor?, disconnected = false, folderRemoved = false

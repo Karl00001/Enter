@@ -90,9 +90,9 @@ func testEnter(_ c: Controller) {
         func rendered(_ reveal: Int) -> String {
             String(Highlights.cloze(item, revealed: reveal, dark: false).characters)
         }
-        check(rendered(0) == "🌍_____绕_____公转。\n_____", "hide mixed blanks")
-        check(rendered(1) == "🌍地球绕_____公转。\n_____", "first blank only")
-        check(rendered(2) == "🌍地球绕太阳公转。\n_____", "second blank only")
+        check(rendered(0) == "🌍____绕____公转。\n____", "hide mixed blanks")
+        check(rendered(1) == "🌍地球绕____公转。\n____", "first blank only")
+        check(rendered(2) == "🌍地球绕太阳公转。\n____", "second blank only")
         check(rendered(3) == "🌍地球绕太阳公转。\n多行\n答案", "inline multiline answers")
         check(Cloze.spans("--\t【】 [  ] [错】 【未完").isEmpty, "literal punctuation")
         check(Deck.natural("a[b]\r\n\r\n问\n【答】")?.cards.count == 2, "no header batch import")
