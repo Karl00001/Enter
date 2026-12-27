@@ -60,12 +60,17 @@ enum Highlights {
         let result = valid(output, in: new)
         return result.isEmpty ? nil : result
     }
+    static let wordHintsKey = "ShowClozeWordHints"
     private final class Rendered {
         let marks: [NSRange]?
-        let dark: Bool
+        let dark: Bool, hints: Bool
         var front: AttributedString?
         var last: (count: Int, text: AttributedString)?
-        init(_ note: Note, _ dark: Bool) { marks = note.marks; self.dark = dark }
+        init(_ note: Note, _ dark: Bool, _ hints: Bool) {
+            marks = note.marks
+            self.dark = dark
+            self.hints = hints
+        }
     }
     private static let pages: NSCache<NoteText.Source, Rendered> = {
         let cache = NSCache<NoteText.Source, Rendered>()
@@ -73,15 +78,15 @@ enum Highlights {
         cache.totalCostLimit = 2_000_000
         return cache
     }()
-    static func cloze(_ note: Note, revealed: Int, dark: Bool) -> AttributedString {
+    static func cloze(_ note: Note, revealed: Int, dark: Bool, hints: Bool = false) -> AttributedString {
         if !note.hasBlanks && note.marks == nil { return AttributedString(note.text) }
         let page: Rendered
-        if let hit = pages.object(forKey: note.$text), hit.dark == dark, hit.marks == note.marks {
+        if let hit = pages.object(forKey: note.$text), hit.dark == dark, hit.hints == hints, hit.marks == note.marks {
             if revealed == 0, let front = hit.front { return front }
             if let last = hit.last, last.count == revealed { return last.text }
             page = hit
         } else {
-            page = Rendered(note, dark)
+            page = Rendered(note, dark, hints)
             pages.setObject(page, forKey: note.$text, cost: note.text.utf8.count)
         }
         let raw = note.text as NSString
@@ -97,16 +102,34 @@ enum Highlights {
         }
         var output = AttributedString()
         var cursor = 0
+        var remaining = revealed
         for (index, span) in note.$text.spans.enumerated() {
             let before = NSRange(location: cursor, length: span.location - cursor)
             output += slice(before)
-            if index < revealed {
-                let inside = NSRange(location: span.location + 1, length: span.length - 2)
-                var answer = AttributedString(raw.substring(with: inside))
-                answer.foregroundColor = Color(.sRGB, red: 1, green: 0, blue: 0)
-                output += answer
-            } else {
-                output += AttributedString("_____")
+            let inside = NSRange(location: span.location + 1, length: span.length - 2)
+            let parts = hints ? note.$text.parts[index] : [Cloze.Part(range: inside, mask: "_____")]
+            if hints && remaining < 0 && before.length == 0 {
+                output += AttributedString(" ")
+            }
+            var start = inside.location
+            for part in parts {
+                if part.range.location > start {
+                    output += AttributedString(raw.substring(with: NSRange(location: start, length: part.range.location - start)))
+                } else if start != inside.location && remaining <= 0 {
+                    output += AttributedString(" ")
+                }
+                if remaining > 0 {
+                    var answer = AttributedString(raw.substring(with: part.range))
+                    answer.foregroundColor = Color(.sRGB, red: 1, green: 0, blue: 0)
+                    output += answer
+                } else {
+                    output += AttributedString(part.mask)
+                }
+                remaining -= 1
+                start = NSMaxRange(part.range)
+            }
+            if start < NSMaxRange(inside) {
+                output += AttributedString(raw.substring(with: NSRange(location: start, length: NSMaxRange(inside) - start)))
             }
             cursor = NSMaxRange(span)
         }

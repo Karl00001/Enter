@@ -548,6 +548,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         preferences.set(enabled, forKey: Notebook.focusKey)
         item.state = enabled ? .on : .off
     }
+    @objc func toggleWordHints(_ item: NSMenuItem) {
+        let enabled = !preferences.bool(forKey: Highlights.wordHintsKey)
+        preferences.set(enabled, forKey: Highlights.wordHintsKey)
+        item.state = enabled ? .on : .off
+    }
     @objc func toggleProgress(_ item: NSMenuItem) {
         let enabled = !preferences.bool(forKey: Notebook.progressKey)
         preferences.set(enabled, forKey: Notebook.progressKey)
@@ -662,6 +667,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         focusItem.state = preferences.bool(forKey: Notebook.focusKey) ? .on : .off
         let progressItem = command(view, tr("本轮复习进度", "Current Round Progress"), #selector(toggleProgress(_:)))
         progressItem.state = preferences.bool(forKey: Notebook.progressKey) ? .on : .off
+        let hints = command(view, tr("显示答案长度", "Show Answer Length"), #selector(toggleWordHints(_:)))
+        hints.state = preferences.bool(forKey: Highlights.wordHintsKey) ? .on : .off
         let prompts = group(tr("AI制卡提示词", "AI Flashcard Prompts"))
         func addPrompt(_ title: String, _ prompt: CardPrompt? = nil) {
             let item = command(prompts, title, #selector(copyCardPrompt(_:)))

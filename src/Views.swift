@@ -548,6 +548,7 @@ enum RowMarker {
 }
 
 struct NoteRow: View {
+    @AppStorage(Highlights.wordHintsKey, store: preferences) private var wordHints = false
     @ObservedObject var book: Book
     let note: Note
     let active: Bool
@@ -559,7 +560,7 @@ struct NoteRow: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 if !note.text.isEmpty {
-                    Text(Highlights.cloze(note, revealed: book.shown(note), dark: scheme == .dark))
+                    Text(Highlights.cloze(note, revealed: book.shown(note), dark: scheme == .dark, hints: wordHints))
                         .font(Font(PageType.font(book.typeSize))).lineSpacing(book.typeSize * 0.28)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: PageLayout.minimumLine, alignment: .leading)

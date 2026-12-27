@@ -53,7 +53,7 @@ final class Book: ObservableObject {
     weak var reviewScroll: NSScrollView?
     private struct ReviewOrigin {
         let cursor: Cursor
-        let revealed: (id: UUID, count: Int)?
+        let revealed: (id: UUID, count: Int, hints: Bool)?
         let offset: CGFloat?
         let width: CGFloat?
         let size: CGFloat
@@ -97,10 +97,15 @@ final class Book: ObservableObject {
         }
         choose(cursor, revealing: origin.revealed)
     }
-    @Published private(set) var revealed: (id: UUID, count: Int)?
+    @Published private(set) var revealed: (id: UUID, count: Int, hints: Bool)?
     func shown(_ note: Note) -> Int {
         guard let revealed, revealed.id == note.id else { return 0 }
-        return revealed.count
+        let hints = preferences.bool(forKey: Highlights.wordHintsKey)
+        if hints == revealed.hints { return revealed.count }
+        // A mode change never exposes an unfinished answer.
+        let ends = note.$text.ends
+        if hints { return ends.prefix(revealed.count).last ?? 0 }
+        return ends.prefix { $0 <= revealed.count }.count
     }
     var progress: String {
         let left = rows.count
@@ -128,7 +133,7 @@ final class Book: ObservableObject {
         return active
     }
     func choose(_ id: UUID?) { choose(Cursor(id: id, anchor: id)) }
-    private func choose(_ cursor: Cursor, revealing: (id: UUID, count: Int)? = nil) {
+    private func choose(_ cursor: Cursor, revealing: (id: UUID, count: Int, hints: Bool)? = nil) {
         blur()
         stepAnchor = nil
         (review, revealed, counter) = (cursor, revealing, nil)
@@ -139,9 +144,9 @@ final class Book: ObservableObject {
         if all { next.ids = Set(list.map(\.id)) }
         if finding { (search, navigatingMatches, matchCounter) = (next, true, nil) }
         else {
-            let total = n.$text.spans.count
+            let total = n.answerCount
             let showAll = flip && current?.id == n.id && review.ids.isEmpty && next.ids.isEmpty && shown(n) < total
-            choose(next, revealing: showAll ? (n.id, total) : nil)
+            choose(next, revealing: showAll ? (n.id, total, preferences.bool(forKey: Highlights.wordHintsKey)) : nil)
         }
     }
     func selectAllRows() { if let n = finding ? match : current { select(n, flags: [], all: true) } }
@@ -301,8 +306,8 @@ final class Book: ObservableObject {
         else if counter != nil || moved { counter = nil }
         else if ready && (focused || current == nil) { ask() }
         else if focused { blur() }
-        else if review.ids.count < 2, let n = current, shown(n) < n.$text.spans.count {
-            choose(Cursor(id: n.id, anchor: n.id), revealing: (n.id, shown(n) + 1))
+        else if review.ids.count < 2, let n = current, shown(n) < n.answerCount {
+            choose(Cursor(id: n.id, anchor: n.id), revealing: (n.id, shown(n) + 1, preferences.bool(forKey: Highlights.wordHintsKey)))
         }
         else { apply(counting: true) { $0.count += 1 } }
     }

@@ -394,6 +394,51 @@ func runTests(_ c: Controller) {
             } catch { print(error); exit(2) }
             return
         }
+        if CommandLine.arguments.contains("--test-word-hints") {
+            let card = try! real.library.make("[New York]【你好】[don't panic] [日本語] [été déjà] [中AI文]",target:2,attachments:[])
+            real.refresh()
+            real.choose(card.id)
+            func menuItem() -> NSMenuItem {
+                NSApp.mainMenu!.items.first { $0.title == "显示" }!.submenu!.item(withTitle:"显示答案长度")!
+            }
+            func rendered() -> String {
+                String(Highlights.cloze(card, revealed: real.shown(card), dark: false,
+                    hints: preferences.bool(forKey: Highlights.wordHintsKey)).characters)
+            }
+            wait(0.35)
+            check(menuItem().state == .off && rendered() == "_______________ _____ _____ _____","default single blank")
+            shot("default")
+            c.toggleWordHints(menuItem())
+            c.menu()
+            check(menuItem().state == .on && rendered() == "_____ _____ __ __ _____'_____ _____ __ __ __ _____ _____ __ _____ __","multilingual hints and menu state")
+            var numbers = card
+            numbers.text = "[1949] [3.14] [100%] [2026年] [12:30] [42 km] 【你好，世界！】 [−1,234.50] [１２３]"
+            func mask(_ count: Int, _ hints: Bool) -> String {
+                String(Highlights.cloze(numbers, revealed: count, dark: false, hints: hints).characters)
+            }
+            check(mask(0,true) == "____ _.__ ___% ____ __ __:__ __ _____ __ __，__ __！ −_,___.__ ___", "digits and punctuation")
+            check(mask(0,false) == Array(repeating:"_____", count:9).joined(separator:" "), "default after toggling")
+            check(mask(2,true).hasPrefix("1949 3.__ ___%"), "digits reveal in runs")
+            shot("hints")
+            real.enter()
+            check(rendered().hasPrefix("New _____ __ __") && real.shown(card) == 1,"one word per Return")
+            real.enter()
+            check(rendered().hasPrefix("New York__ __"),"next word")
+            real.enter()
+            check(rendered().hasPrefix("New York你 __") && real.seen.isEmpty,"one character per Return")
+            c.toggleWordHints(menuItem())
+            check(rendered().hasPrefix("New York__________") && real.shown(card) == 1,"toggle while reviewing")
+            c.toggleWordHints(menuItem())
+            real.select(card, flags: [])
+            check(real.shown(card) == card.answerCount && rendered().hasPrefix("New York你好don't panic"),"click reveals all")
+            real.select(card, flags: [])
+            check(real.shown(card) == 0,"click hides all")
+            for _ in 0..<card.answerCount { real.enter() }
+            check(real.seen.isEmpty && rendered().hasSuffix("中AI文"),"last part is still a reveal")
+            real.enter()
+            check(real.seen.contains(card.id),"review only after last part")
+            exit(0)
+        }
         if CommandLine.arguments.contains("--test-center") {
             let sample = try! real.library.importCards((1...60).map {
                 "Line \($0) [answer]" + String(repeating:"\nMore text", count:$0 % 4)

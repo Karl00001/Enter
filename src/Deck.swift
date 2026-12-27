@@ -30,6 +30,43 @@ enum Cloze {
         }
         return result
     }
+    struct Part {
+        var range: NSRange
+        var mask: String
+    }
+    static func parts(_ raw: NSString, span: NSRange) -> [Part] {
+        enum Kind { case word, character, digit }
+        let inside = NSRange(location: span.location + 1, length: span.length - 2)
+        var offset = inside.location
+        var result = [Part]()
+        var previous: Kind?
+        for ch in raw.substring(with: inside) {
+            let length = ch.utf16.count
+            defer { offset += length }
+            let scalar = ch.unicodeScalars.first!
+            let kind: Kind
+            if scalar.properties.numericType == .decimal {
+                kind = .digit
+            } else if scalar.properties.isIdeographic || (0x3040...0x30FF).contains(scalar.value)
+                        || (0xAC00...0xD7A3).contains(scalar.value) {
+                kind = .character
+            } else if ch.isPunctuation || ch.isWhitespace || scalar.properties.generalCategory == .mathSymbol
+                        || scalar.properties.generalCategory == .currencySymbol {
+                previous = nil
+                continue
+            } else { kind = .word }
+            if previous == kind && kind != .character {
+                result[result.count - 1].range.length += length
+                if kind == .digit { result[result.count - 1].mask += "_" }
+            } else {
+                let mask = kind == .digit ? "_" : kind == .character ? "__" : "_____"
+                result.append(Part(range: NSRange(location: offset, length: length), mask: mask))
+            }
+            previous = kind
+        }
+        return result.isEmpty ? [Part(range: inside, mask: "_____")] : result
+    }
+
     static func validCard(_ text: String) -> Bool {
         let ranges = spans(text)
         return !ranges.isEmpty && text.unicodeScalars.filter { delimiters.contains($0) }.count == 2 * ranges.count
@@ -40,6 +77,11 @@ enum Cloze {
     final class Source: NSObject {
         let text: String
         let spans: [NSRange]
+        lazy var parts = spans.map { Cloze.parts(text as NSString, span: $0) }
+        lazy var ends: [Int] = {
+            var total = 0
+            return parts.map { total += $0.count; return total }
+        }()
         init(_ text: String) {
             self.text = text
             spans = Cloze.spans(text)
@@ -54,6 +96,9 @@ enum Cloze {
     static func == (a: Self, b: Self) -> Bool { a.wrappedValue == b.wrappedValue }
 }
 extension Note {
+    var answerCount: Int {
+        preferences.bool(forKey: Highlights.wordHintsKey) ? ($text.ends.last ?? 0) : $text.spans.count
+    }
     var hasBlanks: Bool { !$text.spans.isEmpty }
 }
 

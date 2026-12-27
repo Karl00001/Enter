@@ -127,7 +127,7 @@ struct PracticeHint: View {
                 if book.counter != nil {
                     prompt("↩", tr("确认次数", "Confirm count"), action: session.advance)
                 } else if item.hasBlanks {
-                    let shown = book.shown(item) == item.$text.spans.count
+                    let shown = book.shown(item) == item.answerCount
                     VStack(spacing: 8) {
                         Text(shown ? item.text :
                             tr("写笔记时，用【】或 [] 标出答案", "Wrap the answer in [ ] or 【】 as you write."))

@@ -17,7 +17,7 @@ TXT files open as text, one note per file.
 Drop an Anki (.apkg), CSV or TSV file, or paste two columns. The back becomes a blank. Only text is imported.
 New line	⇧ ↩
 Wrap answers in [] or 【】, or select text and right-click to choose Make Blank or Remove Blank.
-To put an answer below a question, type 【your answer】 on the next line. Each blank appears as _____. Press Return to reveal one answer at a time in red. Click another note to select it. Click the selected note to show or hide all answers.
+To put an answer below a question, type 【your answer】 on the next line. Each blank appears as _____ by default. Press Return to reveal one answer at a time in red. Click another note to select it. Click the selected note to show or hide all answers.
 Press Return to set a count and again to save.
 
 Review
@@ -35,6 +35,7 @@ Toggle yellow highlighting	⌘ H
 Pin or unpin in red	⌘ P
 Resize text	⌘ + / ⌘ −
 Dismiss the count, resume editing or close search	Esc
+View → Show Answer Length shows _____ per English word, __ per Chinese character, and _ per digit. Punctuation stays visible, so 3.14 appears as _.__. Press Return to reveal one group of underscores at a time. Click the selected card to show or hide all answers.
 View → Current Round Progress shows notes reviewed / total this round above the top-right corner of the frame.
 Choose View → Focus Mode to soften other entries. Scroll, use the arrow keys, or click the page to bring all notes into focus. After a two-second pause, the other notes gradually blur over three seconds.
 
