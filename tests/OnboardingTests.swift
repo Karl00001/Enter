@@ -395,6 +395,50 @@ func runTests(_ c: Controller) {
             } catch { print(error); exit(2) }
             return
         }
+        if CommandLine.arguments.contains("--test-shuffle") {
+            let cards = try! real.library.importCards(["Pin [A]", "Seen [B]", "Card [C] [D]", "Plain note",
+                                                     "Card [E]", "Card [F]", "Card [G]"], target: 3)
+            real.refresh()
+            real.choose(cards[0].id)
+            real.togglePin()
+            real.choose(cards[1].id)
+            real.enter()
+            real.enter()
+            real.choose(cards[2].id)
+            real.enter()
+            real.bringForward()
+            wait(0.35)
+            func item() -> NSMenuItem {
+                NSApp.mainMenu!.items.first { $0.title == "显示" }!.submenu!.item(withTitle:"打乱闪卡")!
+            }
+            let original = real.rows
+            let saved = real.notes
+            check(item().state == .off && item().keyEquivalent.isEmpty && c.validateMenuItem(item()), "default off and no shortcut")
+            c.toggleShuffle(item())
+            let mixed = real.rows
+            check(item().state == .on && mixed != original && Set(mixed.map(\.id)) == Set(original.map(\.id)), "shuffle remaining cards")
+            check(mixed[0] == original[0] && mixed[2] == original[2], "pin and plain note stay put")
+            check(real.progress == "1/7" && real.shown(cards[2]) == 1, "progress and partial answer preserved")
+            check(try! real.library.load() == saved, "no on-disk reordering")
+            real.refresh()
+            check(real.rows == mixed, "refresh preserves order")
+            real.enter()
+            real.enter()
+            check(real.rows == mixed.filter { $0.id != cards[2].id }, "review keeps remaining order")
+            real.undo()
+            check(real.rows == mixed && real.progress == "1/7", "undo restores position")
+            let reopened = Book(root: root)
+            check(reopened.shuffleEnabled && !Book().shuffleEnabled, "setting belongs to this notebook")
+            let first = reopened.rows
+            reopened.finishSession()
+            check(first != reopened.rows && reopened.progress == "0/7", "new round reshuffles")
+            c.toggleShuffle(item())
+            check(item().state == .off && real.rows == original && real.progress == "1/7", "restore original order")
+            preferences.set("en",forKey:"InterfaceLanguage")
+            c.menu()
+            check(NSApp.mainMenu!.items.first { $0.title == "View" }?.submenu?.item(withTitle:"Shuffle Flashcards")?.keyEquivalent == "", "English menu")
+            exit(0)
+        }
         if CommandLine.arguments.contains("--test-reading") {
             preferences.set(true,forKey: Highlights.wordHintsKey)
             let body = "Our [green campus] project starts today.\nWe [plant] trees.\n" +

@@ -984,6 +984,9 @@ struct Notebook: View {
             .onPreferenceChange(RowFrames.self) { frames in
                 book.rowFrames = frames
             }
+            .onChange(of: book.shuffleEnabled) { _, _ in
+                if let id = selected { DispatchQueue.main.async { reader.scrollTo(id, anchor: .top) } }
+            }
             .onChange(of: book.locatedResult) { _, id in
                 if let id { DispatchQueue.main.async { reader.scrollTo(id) } }
             }

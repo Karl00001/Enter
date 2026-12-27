@@ -36,6 +36,7 @@ Pin or unpin in red	⌘ P
 Resize text	⌘ + / ⌘ −
 Dismiss the count, resume editing or close search	Esc
 View → Show Answer Length shows ____ per English word, __ per Chinese character, and _ per digit. Punctuation stays visible, so 3.14 appears as _.__. Press Return to reveal one group of underscores at a time. Click the selected card to show or hide all answers.
+View → Shuffle Flashcards shuffles the remaining flashcards and deals a new order each round. Pinned items and other notes stay in place. Turn it off to restore the original order. Each notebook remembers its setting.
 View → Current Round Progress shows notes reviewed / total this round above the top-right corner of the frame.
 Choose View → Focus Mode to soften other entries. Scroll, use the arrow keys, or click the page to bring all notes into focus. After a two-second pause, the other notes gradually blur over three seconds.
 

@@ -521,6 +521,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
                     #selector(toggleFocusMode(_:))].contains(item.action)
         }
         if item.action == #selector(editCardPrompt(_:)) { return NSApp.keyWindow === window && window.attachedSheet == nil }
+        if item.action == #selector(toggleShuffle(_:)) {
+            item.state = book.shuffleEnabled ? .on : .off
+            return canFinish && book.available && !book.finding && !book.writing && !book.ready && book.preview == nil
+        }
         if item.action == #selector(deleteNotebook) {
             return canFinish && !book.ready && !book.finding && !book.failed
         }
@@ -547,6 +551,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         let enabled = !preferences.bool(forKey: Notebook.focusKey)
         preferences.set(enabled, forKey: Notebook.focusKey)
         item.state = enabled ? .on : .off
+    }
+    @objc func toggleShuffle(_ item: NSMenuItem) {
+        guard validateMenuItem(item) else { return }
+        book.toggleShuffle()
+        item.state = book.shuffleEnabled ? .on : .off
     }
     @objc func toggleWordHints(_ item: NSMenuItem) {
         let enabled = !preferences.bool(forKey: Highlights.wordHintsKey)
@@ -665,6 +674,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         let view = group(tr("显示", "View"))
         let focusItem = command(view, tr("专注模式", "Focus Mode"), #selector(toggleFocusMode(_:)))
         focusItem.state = preferences.bool(forKey: Notebook.focusKey) ? .on : .off
+        let shuffle = command(view, tr("打乱闪卡", "Shuffle Flashcards"), #selector(toggleShuffle(_:)))
+        shuffle.state = book.shuffleEnabled ? .on : .off
         let progressItem = command(view, tr("本轮复习进度", "Current Round Progress"), #selector(toggleProgress(_:)))
         progressItem.state = preferences.bool(forKey: Notebook.progressKey) ? .on : .off
         let hints = command(view, tr("显示答案长度", "Show Answer Length"), #selector(toggleWordHints(_:)))

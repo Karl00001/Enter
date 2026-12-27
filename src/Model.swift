@@ -124,10 +124,45 @@ final class Book: ObservableObject {
     var current: Note? { review.item(rows) }
     var match: Note? { search.item(matches) }
     var targets: [Note] { review.targets(rows) }
+    private var shuffleKey: String { "ShuffleFlashcards." + library.root.standardizedFileURL.path }
+    @Published private(set) var shuffleEnabled = false
+    private var cardOrder = [UUID]()
+    private func dealCards() {
+        let ids = notes.filter { $0.hasBlanks && $0.pinnedAt == nil && !$0.completed && !seen.contains($0.id) }.map(\.id)
+        var order = ids.shuffled()
+        let previous = cardOrder.isEmpty ? ids : cardOrder
+        if order.count > 1 && order == previous { order.swapAt(0, 1) }
+        cardOrder = order
+        visible = nil
+    }
+    func toggleShuffle() {
+        guard available, !finding, !writing, !ready, !isTurning, preview == nil, !isPractice else { return }
+        shuffleEnabled.toggle()
+        preferences.set(shuffleEnabled, forKey: shuffleKey)
+        cardOrder.removeAll()
+        visible = nil
+        if shuffleEnabled { dealCards() }
+        stopReadingScroll()
+        if revealed == nil { choose(rows.first?.id) }
+    }
+    private func reviewRows() -> [Note] {
+        var ordered = notes
+        if shuffleEnabled {
+            if cardOrder.count < 2 { dealCards() }
+            // Fill only flashcard slots. Filter reviewed cards afterwards so other rows never jump.
+            let members = Set(cardOrder)
+            let slots = ordered.indices.filter {
+                ordered[$0].pinnedAt == nil && ordered[$0].hasBlanks && members.contains(ordered[$0].id)
+            }
+            let cards = Dictionary(uniqueKeysWithValues: slots.map { (ordered[$0].id, ordered[$0]) })
+            for (index, card) in zip(slots, cardOrder.compactMap({ cards[$0] })) { ordered[index] = card }
+        }
+        return ordered.filter { !$0.completed && !seen.contains($0.id) }
+    }
     private func ordered(_ term: String?) -> [Note] {
         if term == "" { return [] }
         let list = term.map { word in notes.filter { $0.searchSource(word) != nil } }
-        var active = list?.filter { !$0.completed } ?? notes.filter { !$0.completed && !seen.contains($0.id) }
+        var active = list?.filter { !$0.completed } ?? reviewRows()
         if active.contains(where: { $0.pinnedAt != nil }) { active.sort { ($0.pinnedAt ?? 0) > ($1.pinnedAt ?? 0) } }
         if let list { active += list.reversed().filter(\.completed); results = active } else { visible = active }
         return active
@@ -340,6 +375,8 @@ final class Book: ObservableObject {
         pendingOrigin = nil
         (library, cover, target) = (next, Cover.read(next.root), inboxTarget)
         (folderRemoved, disconnected, failed, history, seen) = (false, false, false, [], [])
+        shuffleEnabled = preferences.bool(forKey: shuffleKey)
+        cardOrder.removeAll()
         choose(rows.first?.id)
         watchInbox()
     }
@@ -384,6 +421,7 @@ final class Book: ObservableObject {
             returnOrigin = nil
             pendingOrigin = nil
             (isTurning, seen, history, round) = (false, [], [], round + 1)
+            if shuffleEnabled { dealCards() }
             choose(rows.first?.id)
             if ready { focus() }
         }
