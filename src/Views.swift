@@ -422,7 +422,7 @@ struct Compose: View {
                                 } label: {
                                     Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
                                 }
-                                .buttonStyle(.plain).help(tr("移除附件", "Remove attachment"))
+                                .buttonStyle(.plain).accessibilityLabel(tr("移除附件", "Remove attachment"))
                             }.font(.system(size: 12)).padding(.horizontal, 10).padding(.vertical, 6).background(
                                 ink.opacity(0.055), in: Capsule())
                         }
@@ -435,24 +435,24 @@ struct Compose: View {
                         book.cancel()
                     } label: {
                         Image(systemName: "chevron.left").frame(width: 24, height: 24)
-                    }.help(tr("返回编辑  Esc", "Back to editing  Esc"))
+                    }.accessibilityLabel(tr("返回编辑  Esc", "Back to editing  Esc"))
                     Spacer()
                     Text(tr("重复", "Repeat"))
                     Button {
                         book.adjust(book.target - 1)
                     } label: {
                         Image(systemName: "minus").frame(width: 20, height: 22)
-                    }.help(tr("减少次数", "Decrease repetitions")).disabled(book.target <= 1)
+                    }.accessibilityLabel(tr("减少次数", "Decrease repetitions")).disabled(book.target <= 1)
                     Text(String(book.target)).font(.system(size: 15, weight: .semibold)).monospacedDigit()
                         .frame(minWidth: 22).padding(.horizontal, 5).padding(.vertical, 3).background(
                             ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 6)
                         )
-                        .help(tr("直接输入数字修改次数", "Type a number to set the review target"))
+                        .accessibilityHint(tr("直接输入数字修改次数", "Type a number to set the review target"))
                     Button {
                         book.adjust(book.target + 1)
                     } label: {
                         Image(systemName: "plus").frame(width: 20, height: 22)
-                    }.help(tr("增加次数", "Increase repetitions"))
+                    }.accessibilityLabel(tr("增加次数", "Increase repetitions"))
                     Text(tr("次", book.target == 1 ? "time" : "times"))
                     Button {
                         book.submit()
@@ -461,7 +461,7 @@ struct Compose: View {
                             Color(nsColor: .textBackgroundColor)
                         )
                         .frame(width: 40, height: 27).background(ink, in: Capsule())
-                    }.help(tr("确认添加  ↩", "Add note  ↩")).accessibilityLabel(tr("确认添加", "Add note"))
+                    }.accessibilityLabel(tr("确认添加", "Add note"))
                 }.buttonStyle(.plain).font(.system(size: 13)).padding(.horizontal, 4).padding(.top, 2)
             }
             if book.busy { ProgressView().controlSize(.small) }
@@ -661,7 +661,7 @@ struct NoteRow: View {
                     passage
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { if let name = note.textFile { book.open(note, name) } }
-                        .help(note.hasBlanks ? tr("按回车逐个揭晓，点按已选条目全部显示或隐藏", "Press Return to reveal one answer at a time. Click the selected note to show or hide all.") : "")
+                        .accessibilityHint(note.hasBlanks ? tr("按回车逐个揭晓，点按已选条目全部显示或隐藏", "Press Return to reveal one answer at a time. Click the selected note to show or hide all.") : "")
                 }
                 ForEach(note.files, id: \.self) { name in
                     Resource(typeSize: book.typeSize, url: book.library.file(name))
@@ -1079,7 +1079,6 @@ struct Notebook: View {
                         .buttonStyle(.plain).focusable(false)
                         .accessibilityLabel(tr("返回原处", "Return to previous position"))
                         .disabled(!book.available || book.isTurning)
-                        .help(tr("返回添加前的位置", "Return to where you left off"))
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
