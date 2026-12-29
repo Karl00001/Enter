@@ -58,7 +58,7 @@ final class PromptText: NSTextView {
     }
 }
 
-private struct PromptPage: NSViewRepresentable {
+struct PromptPage: NSViewRepresentable {
     @Binding var bodyText: String
     let readOnly: Bool
     var rules = false

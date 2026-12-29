@@ -43,7 +43,7 @@ let highlightInk = Color(red: 0.91, green: 0.72, blue: 0.22)
 @MainActor
 extension Book {
     var acceptsDrop: Bool {
-        available && !isPractice && !finding && !isTurning && issue == nil && window?.attachedSheet == nil
+        available && editing == nil && !isPractice && !finding && !isTurning && issue == nil && window?.attachedSheet == nil
     }
 
     // Let a file pass across other notebooks without changing keyboard focus.
@@ -89,7 +89,13 @@ extension Book {
 }
 
 final class DraftText: NSTextView {
+    var loadedNote: UUID?
     weak var book: Book?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { DispatchQueue.main.async { [weak self] in self?.book?.attachEditor() } }
+    }
+    var pointSize: CGFloat = 20
     private let draftUndo = UndoManager()
     override var undoManager: UndoManager? { draftUndo }
     private(set) var spellingRanges = [NSRange]()
@@ -216,12 +222,31 @@ final class DraftText: NSTextView {
         }
         return yes
     }
+    // Fences span paragraphs. Ordinary typing only invalidates the edited lines.
+    private var changed: NSRange?
+    override func shouldChangeText(in range: NSRange, replacementString text: String?) -> Bool {
+        changed = nil
+        guard super.shouldChangeText(in: range, replacementString: text) else { return false }
+        if let text, !hasMarkedText(), !text.contains("`"), !string.contains("```"), selectedRanges.count == 1 {
+            changed = NSRange(location: range.location, length: text.utf16.count)
+        }
+        return true
+    }
     override func didChangeText() {
         super.didChangeText()
         book?.entry.text = string
+        if !hasMarkedText() { styleMarkdown(changed) }
+        changed = nil
         scheduleSpelling()
         paint()
         resizeEditor()
+    }
+    func styleMarkdown(_ edit: NSRange? = nil) {
+        guard !hasMarkedText(), let storage = textStorage else { return }
+        let base = PageType.font(pointSize)
+        let range = edit.flatMap { NSMaxRange($0) <= storage.length && !string.contains("```") ? $0 : nil }
+        Markdown.decorate(storage, base: base, edit: range)
+        typingAttributes = [.font: base, .foregroundColor: NSColor.labelColor]
     }
     func paint() {
         guard let lm = layoutManager, !hasMarkedText() else { return }
@@ -248,10 +273,10 @@ final class DraftText: NSTextView {
         paint()
     }
     func resizeEditor() {
-        guard let lm = layoutManager, let tc = textContainer else { return }
+        guard book != nil, let lm = layoutManager, let tc = textContainer else { return }
         lm.ensureLayout(for: tc)
         let h = max(
-            24, min(142, max(ceil(lm.usedRect(for: tc).height), ceil(lm.defaultLineHeight(for: font!))) + 5))
+            24, min(440, max(ceil(lm.usedRect(for: tc).height), ceil(lm.defaultLineHeight(for: PageType.font(pointSize)))) + 5))
         if let book, h != book.entry.height {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let book = self.book else { return }
@@ -259,18 +284,80 @@ final class DraftText: NSTextView {
             }
         }
     }
+    private static let pairs = ["[": "]", "【": "】", "(": ")", "（": "）", "*": "*", "=": "="]
+    override func insertText(_ value: Any, replacementRange replacement: NSRange) {
+        let key = (value as? NSAttributedString)?.string ?? value as? String
+        guard isEditable, !hasMarkedText(), let key, key.count == 1,
+              replacement.location == NSNotFound || replacement == selectedRange(),
+              Self.pairs[key] != nil || Self.pairs.values.contains(key) else {
+            super.insertText(value, replacementRange: replacement)
+            return
+        }
+        let range = selectedRange()
+        let raw = string as NSString
+        let previous = range.location > 0 ? raw.substring(with: NSRange(location: range.location-1, length: 1)) : ""
+        let next = NSMaxRange(range) < raw.length ? raw.substring(with: NSRange(location: NSMaxRange(range), length: 1)) : ""
+        let symmetric = key == "*" || key == "="
+        if range.length == 0 && next == key && Self.pairs.values.contains(key) {
+            setSelectedRange(NSRange(location: range.location+1, length: 0))
+            return
+        }
+        guard let close = Self.pairs[key] else {
+            super.insertText(value, replacementRange: replacement)
+            return
+        }
+        let opening = key
+        var closing = close
+        if symmetric && range.length == 0 {
+            // Leave a single asterisk or equals sign alone (lists, arithmetic).
+            guard previous == key else {
+                super.insertText(value, replacementRange: replacement)
+                return
+            }
+            closing += close
+        }
+        let body = raw.substring(with: range)
+        super.insertText(opening + body + closing, replacementRange: range)
+        setSelectedRange(NSRange(location: range.location + opening.utf16.count, length: range.length))
+    }
+    override func deleteBackward(_ sender: Any?) {
+        let r = selectedRange()
+        let raw = string as NSString
+        if !hasMarkedText(), r.length == 0, r.location > 0, r.location < raw.length {
+            let left = raw.substring(with: NSRange(location: r.location-1, length: 1))
+            let right = raw.substring(with: NSRange(location: r.location, length: 1))
+            if Self.pairs[left] == right {
+                var size = 1
+                if left == right, r.location >= 2, r.location + 2 <= raw.length,
+                   raw.substring(with: NSRange(location: r.location-2, length: 4)) == String(repeating: left, count: 4) { size = 2 }
+                setSelectedRange(NSRange(location: r.location-size, length: size*2))
+            }
+        }
+        super.deleteBackward(sender)
+    }
+    func toggleHighlight(_ range: NSRange) {
+        let raw = string as NSString
+        let wrapped = range.location >= 2 && NSMaxRange(range)+2 <= raw.length &&
+            raw.substring(with: NSRange(location: range.location-2, length: 2)) == "==" &&
+            raw.substring(with: NSRange(location: NSMaxRange(range), length: 2)) == "=="
+        let body = raw.substring(with: range)
+        let replace = wrapped ? NSRange(location: range.location-2, length: range.length+4) : range
+        super.insertText(wrapped ? body : "==" + body + "==", replacementRange: replace)
+        setSelectedRange(NSRange(location: range.location + (wrapped ? -2 : 2), length: range.length))
+    }
+    func saveNote() {
+        guard !hasMarkedText() && isEditable else { return }
+        if book?.ready == true { book?.ask() }
+    }
     override func keyDown(with event: NSEvent) {
         if !hasMarkedText() {
             if event.keyCode == 36 || event.keyCode == 76 {
-                if event.modifierFlags.contains(.shift) || event.modifierFlags.contains(.option) {
-                    insertNewline(nil)
-                } else if !event.isARepeat {
-                    if book?.ready == true { book?.ask() } else { book?.blur() }
-                }
+                if event.modifierFlags.contains(.shift) { insertNewline(nil) }
+                else if !event.isARepeat { saveNote() }
                 return
             }
             if event.keyCode == 53 {
-                book?.blur()
+                book?.endEdit(save: false)
                 return
             }
         }
@@ -309,6 +396,7 @@ struct Input: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         let t = DraftText(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+        t.pointSize = book.typeSize
         t.book = book
         book.input = t
         NotificationCenter.default.addObserver(
@@ -341,19 +429,32 @@ struct Input: NSViewRepresentable {
     func updateNSView(_ view: NSScrollView, context: Context) {
         guard let t = view.documentView as? DraftText else { return }
         t.setAccessibilityLabel(tr("笔记正文", "Note text"))
-        if !t.hasMarkedText(), t.font?.pointSize != book.typeSize {
+        if !t.hasMarkedText(), t.pointSize != book.typeSize {
+            t.pointSize = book.typeSize
             let selection = t.selectedRange()
-            t.font = PageType.font(book.typeSize)
+            t.styleMarkdown()
             t.setSelectedRange(selection)
             t.resizeEditor()
         }
         t.isEditable = !book.busy && !book.confirming && !book.failed
-        if !t.hasMarkedText(), t.string != book.entry.text {
-            t.string = book.entry.text
+        let value = book.entry.text
+        if !t.hasMarkedText(), t.string != value {
+            let opening = book.editing != nil && t.loadedNote != book.editing?.id
+            let cursor = opening || book.editing == nil ? value.utf16.count : min(t.selectedRange().location, value.utf16.count)
+            t.loadedNote = book.editing?.id
+            t.string = value
+            t.styleMarkdown()
             t.scheduleSpelling()
             t.undoManager?.removeAllActions()
             t.resizeEditor()
-            t.setSelectedRange(NSRange(location: t.string.utf16.count, length: 0))
+            let selection = NSRange(location: cursor, length: 0)
+            t.setSelectedRange(selection)
+            if opening {
+                DispatchQueue.main.async { [weak t] in
+                    guard let t, t.selectedRange() == selection else { return }
+                    t.scrollRangeToVisible(selection)
+                }
+            }
         }
         t.paint()
     }
@@ -361,11 +462,13 @@ struct Input: NSViewRepresentable {
 
 struct Compose: View {
     @ObservedObject var book: Book
+    let height: CGFloat
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if book.writing || !book.draft.isEmpty {
                 Input(book: book)
-                    .frame(height: max(32, book.entry.height))
+                    .id(book.editing?.id)
+                    .frame(height: min(max(78, height * 0.47), max(book.typeSize * 3.6, book.entry.height)))
                     .frame(maxWidth: .infinity)
                     .overlay(alignment: .topLeading) {
                         if book.draft.isEmpty {
@@ -374,9 +477,13 @@ struct Compose: View {
                                 .padding(.top, 2).allowsHitTesting(false)
                         }
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .padding(.horizontal, 16).padding(.vertical, 13)
+                    .background(ink.opacity(0.022), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(
+                        Color(nsColor: book.cover.ink).opacity(book.focused ? 0.52 : 0.22), lineWidth: 1)
+                        .allowsHitTesting(false))
                     .onAppear { book.attachEditor() }
-                Divider()
+                    .accessibilityHint(tr("回车保存，Shift 回车换行", "Return to save, Shift+Return for a new line"))
             }
             if let deck = book.staged?.value {
                 VStack(alignment: .leading, spacing: 7) {
@@ -437,23 +544,6 @@ struct Compose: View {
                         Image(systemName: "chevron.left").frame(width: 24, height: 24)
                     }.accessibilityLabel(tr("返回编辑  Esc", "Back to editing  Esc"))
                     Spacer()
-                    Text(tr("重复", "Repeat"))
-                    Button {
-                        book.adjust(book.target - 1)
-                    } label: {
-                        Image(systemName: "minus").frame(width: 20, height: 22)
-                    }.accessibilityLabel(tr("减少次数", "Decrease repetitions")).disabled(book.target <= 1)
-                    Text(String(book.target)).font(.system(size: 15, weight: .semibold)).monospacedDigit()
-                        .frame(minWidth: 22).padding(.horizontal, 5).padding(.vertical, 3).background(
-                            ink.opacity(0.08), in: RoundedRectangle(cornerRadius: 6)
-                        )
-                        .accessibilityHint(tr("直接输入数字修改次数", "Type a number to set the review target"))
-                    Button {
-                        book.adjust(book.target + 1)
-                    } label: {
-                        Image(systemName: "plus").frame(width: 20, height: 22)
-                    }.accessibilityLabel(tr("增加次数", "Increase repetitions"))
-                    Text(tr("次", book.target == 1 ? "time" : "times"))
                     Button {
                         book.submit()
                     } label: {
@@ -609,58 +699,61 @@ extension Book {
     }
 }
 
-struct NoteRow: View {
+struct NoteRow: View, Equatable {
     @AppStorage(Highlights.wordHintsKey, store: preferences) private var wordHints = false
-    @ObservedObject var book: Book
+    @Environment(\.colorScheme) private var scheme
+    let book: Book
     let note: Note
     let active: Bool
-    @Environment(\.colorScheme) private var scheme
-    private func line(_ text: AttributedString) -> some View {
-        Text(text).font(Font(PageType.font(book.typeSize))).lineSpacing(book.typeSize * 0.35)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: PageLayout.minimumLine, alignment: .leading)
+    let selected: Bool
+    var count: Int { selected ? book.shown(note) : 0 }
+    let size: CGFloat
+    let multi, showCounter: Bool
+    init(book: Book, note: Note, active: Bool) {
+        self.book = book
+        self.note = note
+        self.active = active
+        selected = book.review.id == note.id
+        size = book.typeSize
+        multi = book.review.ids.count > 1
+        showCounter = book.review.shows(note.id, counter: book.counter)
     }
-    private var passage: some View {
-        let count = book.shown(note)
-        let current = active && book.review.ids.count < 2
-        let dark = scheme == .dark
-        let text = Highlights.cloze(note, revealed: count, dark: dark, hints: wordHints)
-        let paragraphs = text.characters.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
-        let measuring = current && note.hasBlanks && count > 0
-        let next = measuring ? text.runs.first { $0.foregroundColor == .gray }?.range : nil
-        let answer = measuring ? text.runs.last { $0.foregroundColor != nil && $0.foregroundColor != .gray }?.range : nil
-        return VStack(alignment: .leading, spacing: 28) {
-            ForEach(paragraphs.indices, id: \.self) { i in
-                let part = paragraphs[i]
-                line(AttributedString(text[part.startIndex..<part.endIndex]))
-                    .background(alignment: .topLeading) {
-                        ForEach([false,true], id: \.self) { isAnswer in
-                            if let target = isAnswer ? answer : next,
-                               target.lowerBound >= part.startIndex, target.lowerBound < part.endIndex {
-                                line(AttributedString(text[part.startIndex..<min(target.upperBound,part.endIndex)]))
-                                    .hidden().accessibilityHidden(true)
-                                    .overlay {
-                                        GeometryReader { proxy in
-                                            Color.clear.preference(key: ReadingPosition.self, value: [ReadingTarget(
-                                                id: note.id, count: count, answer: isAnswer, y: proxy.frame(in: .scrollView).maxY)])
-                                        }
-                                    }
-                            }
-                        }
-                    }
+    static func == (a: Self, b: Self) -> Bool {
+        a.book === b.book && a.active == b.active && a.size == b.size &&
+        a.selected == b.selected && a.multi == b.multi && a.showCounter == b.showCounter && a.note == b.note
+    }
+    @ViewBuilder private var passage: some View {
+        let count = self.count
+        let blocks = Highlights.passage(note, revealed: count, dark: scheme == .dark, hints: wordHints)
+        let measure = active && !multi && count > 0 && note.hasBlanks
+        if blocks.count == 1 && !measure {
+            PageLine(block: blocks[0], size: size, dark: scheme == .dark, markdown: note.markdown).equatable()
+        } else {
+            let next = measure ? blocks.firstIndex { $0.containsBlank } : nil
+            let last = measure ? blocks.lastIndex { $0.containsAnswer } : nil
+            VStack(alignment: .leading, spacing: 28) {
+                ForEach(0..<((blocks.count + 7) / 8), id: \.self) { group in
+                    let slice = blocks[(group * 8)...].prefix(8)
+                    let blank = next.flatMap { slice.indices.contains($0) ? $0 : nil }
+                    let answer = last.flatMap { slice.indices.contains($0) ? $0 : nil }
+                    Paragraphs(id: note.id, blocks: slice, size: size, dark: scheme == .dark, markdown: note.markdown,
+                               next: blank, last: answer, count: blank == nil && answer == nil ? 0 : count).equatable()
+                }
             }
         }
     }
     private func selectRow() {
-        book.select(note, flags: book.clickFlags)
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { book.select(note, flags: book.clickFlags) }
     }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 10) {
                 if !note.text.isEmpty {
-                    passage
+                    VStack(spacing: 0) { passage }
                         .contentShape(Rectangle())
-                        .onTapGesture(count: 2) { if let name = note.textFile { book.open(note, name) } }
+                        .onTapGesture(count: 2) { if note.markdown { book.editMarkdown(note) } else if let name = note.textFile { book.open(note, name) } }
                         .accessibilityHint(note.hasBlanks ? tr("按回车逐个揭晓，点按已选条目全部显示或隐藏", "Press Return to reveal one answer at a time. Click the selected note to show or hide all.") : "")
                 }
                 ForEach(note.files, id: \.self) { name in
@@ -669,10 +762,9 @@ struct NoteRow: View {
                         .onTapGesture(count: 2) { book.open(note, name) }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle()).onTapGesture {
-                    selectRow()
-                }
-            if book.review.shows(note.id, counter: book.counter) {
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded { selectRow() })
+            if showCounter {
                 RemainingField(remaining: note.remaining)
             }
         }
@@ -686,7 +778,7 @@ struct NoteRow: View {
                 .overlay(
                     shape.fill(
                         (dark ? Color.white : Color.black).opacity(
-                            active ? (dark ? 0.23 : book.review.ids.count > 1 ? 0.12 : 0.045) : 0))
+                            active ? (dark ? 0.23 : multi ? 0.12 : 0.045) : 0))
                 )
                 .overlay(
                     shape.strokeBorder(active && dark ? Color.white.opacity(0.48) : Color.clear, lineWidth: 1)
@@ -823,7 +915,6 @@ private struct FindResults: View {
                 }
             }
             .onChange(of: target) { _, id in if let id { proxy.scrollTo(id) } }
-            .onChange(of: target) { _, _ in if let target { proxy.scrollTo(target) } }
         }
     }
 }
@@ -919,8 +1010,8 @@ struct Notebook: View {
         let rows = book.rows
         let focusing = settled && reviewing
         let soften = focusing && peekTimer == nil
-        let selected = book.review.id ?? rows.first?.id
         return ScrollViewReader { reader in
+            let selected = book.review.id ?? rows.first?.id
             GeometryReader { page in
                 let pitch = PageLayout.pitch(book.typeSize)
                 let editing = book.writing || book.ready || book.confirming || book.busy
@@ -930,7 +1021,7 @@ struct Notebook: View {
                         ForEach(rows) { n in
                             let active = !book.focused && (selected == n.id || book.review.ids.contains(n.id))
                             let amount = soften && !active ? 1.0 : 0.0
-                            NoteRow(book: book, note: n, active: active)
+                            NoteRow(book: book, note: n, active: active).equatable()
                                 .modifier(ReviewFocus(strength: amount, immediate: immediate, target: amount))
                                 .animation(reduceMotion || book.stepAnchor != nil ? nil : .easeInOut(duration: 0.36), value: active)
                                 .background {
@@ -1000,16 +1091,22 @@ struct Notebook: View {
                 if book.stepAnchor?.id == id, position == nil {
                     if book.rowFrames[id] == nil { reader.scrollTo(id) }
                     else { book.alignStep(id) }
-                    DispatchQueue.main.async {
+                    // LazyVStack can publish an estimated frame first, especially
+                    // when the next row begins just below the viewport.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                         guard book.stepAnchor?.id == id else { return }
-                        if book.rowFrames[id] != nil { book.alignStep(id) }
+                        book.alignStep(id)
                         book.stepAnchor = nil
                     }
                     return
                 }
                 DispatchQueue.main.async {
                     guard book.current?.id == id else { return }
-                    reader.scrollTo(id)
+                    // An oversized row has two equally valid edges for scrollTo.
+                    // Keep the top edge stable when its text reflows.
+                    let height = book.rowFrames[id]?.height ?? 0
+                    let viewport = book.reviewScroll?.contentSize.height ?? .greatestFiniteMagnitude
+                    reader.scrollTo(id, anchor: height > viewport || id == rows.first?.id ? .top : nil)
                     guard let position, position.id == id else { return }
                     DispatchQueue.main.async {
                         guard book.current?.id == id, let scroll = book.reviewScroll else { return }
@@ -1058,7 +1155,7 @@ struct Notebook: View {
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ink.opacity(0.65), lineWidth: 1).allowsHitTesting(false))
                     .padding(.bottom, 20)
                 } else if book.writing || book.ready || book.confirming || book.busy {
-                    Compose(book: book).padding(.bottom, 15)
+                    Compose(book: book, height: proxy.size.height).padding(.bottom, 15)
                 }
                 if let practice, book.rows.isEmpty {
                     PracticeHint(book: book, session: practice)
@@ -1151,5 +1248,152 @@ struct Notebook: View {
         } message: {
             Text(book.issue ?? "")
         }
+    }
+}
+
+extension Cover {
+    private var palette: (String, NSColor) {
+        func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor {
+            NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        }
+        switch self {
+        case .plain: return (tr("黑","Black"), .labelColor)
+        case .blue: return (tr("蓝","Blue"), color(0.32,0.52,0.73))
+        case .sage: return (tr("绿","Green"), color(0.36,0.59,0.49))
+        case .clay: return (tr("红","Red"), color(0.76,0.43,0.39))
+        case .violet: return (tr("紫","Purple"), color(0.58,0.49,0.73))
+        case .ochre: return (tr("黄","Yellow"), color(0.77,0.58,0.25))
+        }
+    }
+    var title: String { palette.0 }
+    var ink: NSColor { palette.1 }
+    var swatch: NSImage {
+        NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            ink.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 2, y: 2, width: 12, height: 12)).fill()
+            return true
+        }
+    }
+}
+// Keep one-click switching. Only the trailing action changes on hover.
+final class NotebookMenuRow: NSView {
+    private weak var owner: Controller?
+    private let actionWidth: CGFloat = 56
+    init(owner: Controller, title: String) {
+        self.owner = owner
+        let width = (title as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
+        super.init(frame: NSRect(x: 0, y: 0, width: min(460, max(250, ceil(width) + 182)), height: 25))
+        autoresizingMask = [.width]
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuItem)
+        setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let item = enclosingMenuItem else { return }
+        let hot = item.isHighlighted
+        let color = hot ? NSColor.selectedMenuItemTextColor : .labelColor
+        if hot {
+            NSColor.selectedContentBackgroundColor.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 5, yRadius: 5).fill()
+        }
+        func label(_ title: String, x: CGFloat, width: CGFloat, size: CGFloat = 0) {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            let font = NSFont.menuFont(ofSize: size)
+            let height = ceil(font.ascender - font.descender + font.leading)
+            (title as NSString).draw(in: NSRect(x: x, y: floor((bounds.height-height)/2), width: width, height: height+1),
+                withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
+        }
+        if item.state == .on { label("✓", x: 10, width: 16) }
+        item.image?.draw(in: NSRect(x: 27, y: 5, width: 15, height: 15))
+        label(item.title, x: 48, width: bounds.width - 54 - (hot ? actionWidth : 8))
+        if hot { label(tr("隐藏", "Hide"), x: bounds.width-actionWidth+9, width: actionWidth-10, size: 12) }
+    }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(point), let item = enclosingMenuItem, item.isEnabled,
+              let url = item.representedObject as? URL, let owner else { return }
+        let hide = point.x >= bounds.width - actionWidth
+        item.menu?.cancelTracking()
+        DispatchQueue.main.async {
+            if hide { owner.shelf.hide(url, true); owner.menu() }
+            else { owner.switchBook(item) }
+        }
+    }
+}
+
+extension Book {
+    func alignStep(_ id: UUID) {
+        guard let anchor = stepAnchor, anchor.id == id, let frame = rowFrames[id],
+              let scroll = reviewScroll else { return }
+        let clip = scroll.contentView
+        var bounds = clip.bounds
+        bounds.origin.y += frame.minY - anchor.y
+        let origin = clip.constrainBoundsRect(bounds).origin
+        guard abs(origin.y - clip.bounds.minY) >= 0.5 else { return }
+        clip.scroll(to: origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+    func zoom(_ step: Int) {
+        typeSize = step == 0 ? 20 : min(48, max(12, typeSize + CGFloat(step * 2)))
+        preferences.set(Int(typeSize), forKey: "PageSize")
+    }
+
+    func previewSelection(_ files: [String]? = nil) {
+        previewFiles = (files ?? targets.flatMap { $0.files + [$0.textFile].compactMap { $0 } }).map(library.contentURL)
+        preview = preview == nil ? previewFiles.first : nil
+    }
+
+    // One write path for the notebook, the in-memory tour, and inverse edits.
+    func pick() {
+        guard available, editing == nil else { return }
+        counter = nil
+        let panel = NSOpenPanel()
+        (panel.allowsMultipleSelection, panel.prompt) = (true, tr("拷贝", "Copy"))
+        panel.message = tr("拷贝文件到「\(library.folderName)」", "Copy files to “\(library.folderName)”")
+        #if TESTING
+        let urls = testFileSelection ?? (panel.runModal() == .OK ? panel.urls : [])
+        #else
+        let urls = panel.runModal() == .OK ? panel.urls : []
+        #endif
+        if !urls.isEmpty { add(urls.map(Attachment.file)) }
+    }
+    func open(_ n: Note, _ name: String) {
+        choose(n.id)
+        if !NSWorkspace.shared.open(library.contentURL(name)) { issue = tr("无法打开「\(name)」。", "Could not open “\(name)”.") }
+    }
+}
+
+// Keep untouched paragraphs out of the layout update when just one answer changes.
+private struct Paragraphs: View, Equatable {
+    let id: UUID
+    let blocks: ArraySlice<PageBlock>
+    let size: CGFloat
+    let dark, markdown: Bool
+    let next, last: Int?
+    let count: Int
+    private func line(_ block: PageBlock) -> some View {
+        PageLine(block: block, size: size, dark: dark, markdown: markdown).equatable()
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            ForEach(blocks.indices, id: \.self) { i in
+                line(blocks[i]).background(alignment: .topLeading) {
+                    if i == next { position(blocks[i], answer: false) }
+                    if i == last { position(blocks[i], answer: true) }
+                }
+            }
+        }
+    }
+    private func position(_ block: PageBlock, answer: Bool) -> some View {
+        line(block.prefix(answer: answer)).hidden().accessibilityHidden(true)
+            .overlay {
+                GeometryReader { proxy in
+                    Color.clear.preference(key: ReadingPosition.self, value: [ReadingTarget(
+                        id: id, count: count, answer: answer, y: proxy.frame(in: .scrollView).maxY)])
+                }
+            }
     }
 }

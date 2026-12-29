@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import SwiftUI
 
 final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSMenuDelegate {
@@ -64,7 +65,8 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     var book: Book!
     var window: NSWindow!
     var monitor: Any?
-    var guideWindow: NSWindow?
+    var guideWindow: NSWindow?, syntaxWindow: NSWindow?
+    private var syntaxTitle: String { tr("常用 Markdown 语法", "Markdown Quick Reference") }
     #if TESTING
     let promptBoard = NSPasteboard.withUniqueName()
     #else
@@ -97,6 +99,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         createWindow(book)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .scrollWheel]) { [weak self] event in
             guard let self else { return event }
+            if event.type == .keyDown, [36, 76, 1].contains(event.keyCode),
+               event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+               let editor = (event.window ?? NSApp.keyWindow)?.firstResponder as? DraftText {
+                if editor.hasMarkedText() { return event }
+                if !event.isARepeat { editor.saveNote() }
+                return nil
+            }
             if event.type == .scrollWheel {
                 if let w = event.window, self.books[w] != nil {
                     NotificationCenter.default.post(name: Notebook.scrolled, object: w)
@@ -280,7 +289,11 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             return event
         }
         if flags == [.command] {
-            if [36, 76].contains(event.keyCode) { return once(finishRound) }
+            if [36, 76].contains(event.keyCode) {
+                if book.confirming { return once(book.submit) }
+                if let editor = book.activeEditor { return once(editor.saveNote) }
+                return once(finishRound)
+            }
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "h": return once(highlight)
             case "p": return once(togglePin)
@@ -296,24 +309,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         }
         if book.busy { return nil }
         if book.confirming {
-            if sign != 0 {
-                if !event.isARepeat { book.adjust(book.target + sign) }
-                return nil
-            }
-            if flags.contains(.command) { return event }
             switch event.keyCode {
             case 36, 76: if !event.isARepeat { book.submit() }
             case 53: book.cancel()
-            case 125, 123: book.adjust(book.target - 1)
-            case 126, 124: book.adjust(book.target + 1)
-            case 51:
-                book.target = max(1, book.target / 10)
-                book.typed = book.target > 1
-            default:
-                if let str = event.charactersIgnoringModifiers, let n = Int(str), n >= 0, n <= 9 {
-                    book.target = max(1, min(999999, (book.typed ? book.target * 10 : 0) + n))
-                    book.typed = true
-                }
+            default: return event
             }
             return nil
         }
@@ -375,10 +374,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     private func openFile() {
         guard let (note, name) = fileSelection else { return }
         #if TESTING
-        if let capture = testOpenFile { capture(book.library.file(name)); return }
+        if let capture = testOpenFile { capture(book.library.contentURL(name)); return }
         #endif
         if book.finding {
-            if !NSWorkspace.shared.open(book.library.file(name)) { book.issue = tr("无法打开文件。", "Could not open file.") }
+            if !NSWorkspace.shared.open(book.library.contentURL(name)) { book.issue = tr("无法打开文件。", "Could not open file.") }
         } else { book.open(note, name) }
     }
     #if TESTING
@@ -390,18 +389,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         book.pick()
     }
     @objc func reopen() { showWindow() }
-    private var quickAddTitle: String {
-        tr("快速添加次数", "Quick Add Count")
+    private var defaultTargetTitle: String {
+        tr("默认重复次数…", "Default Review Count…")
     }
     @objc func editDefaultTarget() {
         if let n = askCount(
-            quickAddTitle,
+            defaultTargetTitle,
             tr(
-                "仅用于从其他应用添加的文字和文件。手动添加不会改变这个值。",
-                "Used only by Services. Manual additions will not change this value."),
-            book.serviceTarget)
+                "适用于所有笔记本的新条目，包括快速添加。已有条目不变。",
+                "Applies to all new entries, including Quick Add. Existing notes keep their counts."),
+            book.inboxTarget)
         {
-            preferences.set(n, forKey: "serviceGoal")
+            preferences.set(n, forKey: "goal")
             menu()
         }
     }
@@ -425,6 +424,19 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         }
         return nil
     }
+    @objc func openAsNotebook() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.folder] + Library.formats.compactMap { UTType(filenameExtension: $0) }
+        panel.message = tr("选择文件夹或 Markdown、TXT 文件。编辑会同步到原件。", "Choose a folder or a Markdown or TXT file. Edits update the original.")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let folder = try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+            let destination = try folder ? shelf.linkFolder(url, target: book.inboxTarget) : shelf.link(url, target: book.inboxTarget)
+            try openBook(destination)
+        } catch { report(error) }
+    }
     @objc func createFolder() {
         let ask = NSAlert()
         ask.messageText = tr("新建笔记本", "New Notebook")
@@ -439,6 +451,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     }
     func openBook(_ url: URL) throws {
         guard shelf.contains(url) else { throw Issue(tr("找不到笔记本。", "Notebook not found.")) }
+        if shelf.isHidden(url) { shelf.hide(url, false); menu() }
         if let existing = books.first(where: { $0.value.library.root.path == url.path })?.key {
             existing.makeKeyAndOrderFront(nil)
             return
@@ -473,7 +486,12 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
                 tr("（\(count) 条）", count == 1 ? " (1 note)" : " (\(count) notes)")
             } ?? ""
             item.title = url.lastPathComponent + suffix
+            item.view?.setAccessibilityLabel(item.title)
+            item.view?.needsDisplay = true
         }
+    }
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for row in menu.items { row.view?.needsDisplay = true }
     }
     @objc func switchBook(_ item: NSMenuItem) {
         guard let url = item.representedObject as? URL else { return }
@@ -493,6 +511,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         alert.informativeText = tr("整本笔记及其中的文件副本将移到废纸篓。导入前的原件不受影响。",
                                   "The notebook and its copies will move to the Trash. Imported originals are unaffected.")
         alert.addButton(withTitle: tr("取消", "Cancel"))
+        if old.library.linkedFolder {
+            alert.informativeText = tr("只移除关联和复习记录，原文件夹和内容保留。", "Only the link and review history will be removed. Your folder and files stay in place.")
+        }
         alert.addButton(withTitle: tr("移到废纸篓", "Move to Trash")).hasDestructiveAction = true
         guard alert.runModal() == .alertSecondButtonReturn, !old.ready, !old.busy else { return }
         do {
@@ -517,13 +538,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if let tour, NSApp.keyWindow === tour.window {
             if item.action == #selector(finishRound) { return !tour.finished && !tour.book.isTurning }
-            return [#selector(manual), #selector(newNote), #selector(endTour),
+            return [#selector(manual), #selector(markdownHelp), #selector(newNote), #selector(endTour),
                     #selector(toggleFocusMode(_:))].contains(item.action)
         }
         if item.action == #selector(editCardPrompt(_:)) { return NSApp.keyWindow === window && window.attachedSheet == nil }
         if item.action == #selector(toggleShuffle(_:)) {
             item.state = book.shuffleEnabled ? .on : .off
-            return canFinish && book.available && !book.finding && !book.writing && !book.ready && book.preview == nil
+            return canFinish && book.canShuffle
         }
         if item.action == #selector(deleteNotebook) {
             return canFinish && !book.ready && !book.finding && !book.failed
@@ -537,7 +558,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             item.title = unpin ? tr("取消置顶", "Unpin Selection") : tr("置顶所选条目", "Pin Selection")
             return canPin
         }
-        return item.action != #selector(finishRound) || canFinish
+        return item.action != #selector(finishRound) || (canFinish && book.activeEditor == nil)
     }
     private var canPin: Bool {
         guard let window, NSApp.keyWindow === window, window.attachedSheet == nil,
@@ -574,22 +595,34 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         }
         if canFinish { book.finishSession() }
     }
-    @objc func showLibrary() { NSWorkspace.shared.open(book.library.root) }
+    @objc func showLibrary() {
+        if let source = book.library.linkedURL { NSWorkspace.shared.activateFileViewerSelecting([source]) }
+        else { NSWorkspace.shared.open(book.library.directory) }
+    }
     @objc func undo(_ sender: Any?) {
         if let tour, NSApp.keyWindow === tour.window { tour.book.undo() } else { book.undo() }
     }
+    private func helpWindow<Content: View>(_ size: NSSize, content: Content) -> NSWindow {
+        let win = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        win.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        win.contentView = host
+        win.minSize = NSSize(width: 420, height: 380)
+        win.center()
+        return win
+    }
+    @objc func markdownHelp() {
+        if syntaxWindow == nil {
+            syntaxWindow = helpWindow(NSSize(width: 510, height: 680), content: MarkdownReference())
+        }
+        syntaxWindow?.title = syntaxTitle
+        syntaxWindow?.makeKeyAndOrderFront(nil)
+    }
     @objc func manual() {
         if guideWindow == nil {
-            let win = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 660, height: 760),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            win.isReleasedWhenClosed = false
-            let view = NSHostingView(rootView: Guide(book: book))
-            view.sizingOptions = []
-            win.contentView = view
-            win.minSize = NSSize(width: 420, height: 380)
-            win.center()
-            guideWindow = win
+            guideWindow = helpWindow(NSSize(width: 660, height: 760), content: Guide(book: book))
         }
         guideWindow?.title = tr("用户手册", "User Guide")
         guideWindow?.makeKeyAndOrderFront(nil)
@@ -598,6 +631,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         guard let code = sender.representedObject as? String else { return }
         preferences.set(code, forKey: "InterfaceLanguage")
         for b in books.values { b.objectWillChange.send() }
+        syntaxWindow?.title = syntaxTitle
         guideWindow?.title = tr("用户手册", "User Guide")
         menu()
     }
@@ -632,19 +666,31 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             withTitle: tr("退出 Enter", "Quit Enter"),
             action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = group(tr("文件", "File"))
-        command(file, tr("新建笔记本…", "New Notebook…"), #selector(createFolder))
         command(file, tr("拷贝文件到Enter", "Copy Files to Enter"), #selector(upload), "u")
         command(file, tr("新建笔记", "New Note"), #selector(newNote), "n")
         file.addItem(.separator())
         command(file, tr("开始下一轮", "Start Next Round"), #selector(finishRound), "\r")
-        command(file, quickAddTitle, #selector(editDefaultTarget))
+        command(file, defaultTargetTitle, #selector(editDefaultTarget))
         file.addItem(.separator())
         let notebooks = group(tr("笔记本", "Notebooks"))
         notebooks.delegate = self
-        for url in (try? shelf.all()) ?? [] {
+        command(notebooks, tr("新建笔记本…", "New Notebook…"), #selector(createFolder))
+        command(notebooks, tr("打开笔记本…", "Open Notebook…"), #selector(openAsNotebook))
+        let allBooks = (try? shelf.all()) ?? []
+        let hidden = allBooks.filter(shelf.isHidden)
+        if !hidden.isEmpty {
+            let restore = group(tr("已隐藏", "Hidden"), in: notebooks)
+            for url in hidden {
+                command(restore, url.lastPathComponent, #selector(switchBook(_:))).representedObject = url
+            }
+        }
+        notebooks.addItem(.separator())
+        let hiddenSet = Set(hidden)
+        for url in allBooks where !hiddenSet.contains(url) {
             let entry = command(notebooks, url.lastPathComponent, #selector(switchBook(_:)))
             entry.representedObject = url
             entry.image = Cover.read(url).swatch
+            entry.view = NotebookMenuRow(owner: self, title: entry.title)
             entry.state = url.path == book.library.root.path ? .on : .off
         }
         notebooks.addItem(.separator())
@@ -702,6 +748,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             command(help, tr("体验首次复习", "Try a Guided Review"), #selector(startTour))
         }
         command(help, tr("用户手册", "User Guide"), #selector(manual))
+        command(help, syntaxTitle, #selector(markdownHelp))
         NSApp.windowsMenu = windows
         NSApp.mainMenu = bar
         bar.items.first?.title = appName
@@ -728,3 +775,24 @@ let delegate = Controller()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()
+
+extension NSPasteboard {
+    private var fileURLs: [URL] {
+        readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+    var attachments: [Attachment]? {
+        let files = fileURLs
+        if !files.isEmpty { return files.map(Attachment.file) }
+        let image = data(forType: .png) ?? data(forType: .tiff).flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+        return image.map { [.image($0)] }
+    }
+    var serviceFiles: [URL] {
+        let files = fileURLs
+        guard files.isEmpty, let paths = propertyList(forType: .init("NSFilenamesPboardType")) as? [String] else { return files }
+        return paths.map { URL(fileURLWithPath: $0) }
+    }
+    var serviceText: String {
+        if let text = string(forType: .string), !text.isEmpty { return text }
+        return data(forType: .rtf).flatMap { NSAttributedString(rtf: $0, documentAttributes: nil)?.string } ?? ""
+    }
+}

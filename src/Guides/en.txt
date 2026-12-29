@@ -2,8 +2,11 @@ Enter User Guide
 One notebook for each subject.
 
 Notebooks
-Choose File → New Notebook and enter a name. Each notebook has its own folder in Documents → Enter.
+Choose Notebooks → New Notebook and enter a name. Each notebook has its own folder in Documents → Enter.
 The count beside each notebook includes completed notes.
+Choose Open Notebook to link a Markdown or TXT file as one note, or a folder with one note per top-level file.
+Markdown edits update the original file. Use File → Copy Files to Enter to work on a copy.
+Hover over a notebook name and click Hide. Choose it under Hidden to restore it. Files and review history stay intact.
 Use Notebooks to open a notebook or choose Notebook Color to change its window border.
 Delete Current Notebook moves the entire notebook and its copies to the Trash. Imported originals stay where they are.
 
@@ -13,12 +16,17 @@ Open the selected note’s file	⌘ O
 New note	⌘ N
 Paste text, pictures or files	⌘ V
 After saving a new note, paste or import, click the arrow in the lower right to return to your place.
-TXT files open as text, one note per file.
+New notes use Markdown. Double-click to edit. Press Esc to leave the editor.
+Copied Markdown and TXT files appear as text. Editing a copy leaves the original untouched.
 Drop an Anki (.apkg), CSV or TSV file, or paste two columns. The back becomes a blank. Only text is imported.
 New line	⇧ ↩
-Wrap answers in [] or 【】, or select text and right-click to choose Make Blank or Remove Blank.
+Save new or edited note	↩
+Type [ or 【 to start a blank. Enter supplies the closing bracket. Select text first to wrap it. The same works for ** and ==.
+Use **bold**, ==highlight==, > at the start of a quote and --- on its own line for a divider.
+Write $x^2$ inline or $$x^2$$ for a display equation. Separate table columns with | and put |---|---| below the header. Cells can include blanks.
+You can also right-click a selection to make or remove a blank.
 To put an answer below a question, type 【your answer】 on the next line. Each blank appears as ____ by default. All blanks are gray. Long notes scroll smoothly as the next blank approaches the bottom, keeping the last answer in view when possible. Scroll manually to take over. Press Return to reveal one answer at a time in red. Click another note to select it. Click the selected note to show or hide all answers.
-Press Return to set a count and again to save.
+File → Default Review Count applies to all new notes, including Quick Add.
 
 Review
 Review once. On a flashcard, reveal first and press again to count.	↩
@@ -43,7 +51,6 @@ Choose View → Focus Mode to soften other entries. Scroll, use the arrow keys, 
 Quick Add
 Add selected text or files from apps supporting macOS Services	⇧ ⌘ E
 Quick Add jumps to the new note. Click the ← button in the lower right to return to your place.
-Set the count under File → Quick Add Count.
 
 AI flashcards
 In AI Flashcard Prompts, click a name to copy or double-click to view.

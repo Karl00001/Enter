@@ -5,6 +5,8 @@ mkdir -p ../build
 build="$(cd ../build && pwd)"
 flags=(-target arm64-apple-macos14.0 -module-cache-path "$build/arm-cache" -swift-version 5)
 source sources.sh
+bash math.sh arm64
+flags+=(-I "$build/math-arm64" "$build/math-arm64/libSwiftMath.a")
 
 # Draw all icon sizes from one set of curves.
 mkdir -p "$build/Curve.iconset"
@@ -30,6 +32,8 @@ res="$out/Contents/Resources"
 mkdir -p "$bin" "$res/Guides"
 cp "$build/Curve.icns" "$res/WhiteCurve.icns"
 cp Page.wav "$res/"
+ditto "$build/mathFonts.bundle" "$res/mathFonts.bundle"
+cp "$build/SwiftMath-LICENSE.txt" "$res/"
 cp Info.plist "$out/Contents/"
 cp Guides/*.txt "$res/Guides/"
 cp zstd/LICENSE "$res/Zstandard-LICENSE.txt"

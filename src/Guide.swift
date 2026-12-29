@@ -72,3 +72,54 @@ struct Guide: View {
         }.background(Color(nsColor: .textBackgroundColor))
     }
 }
+
+// Literal examples can be selected and pasted directly into a note.
+struct MarkdownReference: View {
+    @AppStorage("InterfaceLanguage", store: preferences) private var language = "zh-Hans"
+    var body: some View {
+        let en = language == "en"
+        let word = en ? "text" : "文字"
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                group(en ? "Text" : "文字", [
+                    (en ? "Bold" : "粗体", "**\(word)**"),
+                    (en ? "Italic" : "斜体", "*\(word)*"),
+                    (en ? "Highlight" : "高亮", "==\(word)=="),
+                    (en ? "Inline code" : "行内代码", "`code`"),
+                    (en ? "Link" : "链接", en ? "[Site](https://example.org)" : "[网站](https://example.org)")
+                ])
+                group(en ? "Paragraphs" : "段落", [
+                    (en ? "Heading" : "标题", en ? "# Heading" : "# 标题"),
+                    (en ? "List" : "列表", en ? "- Item" : "- 项目"),
+                    (en ? "Quote" : "引用", "> \(word)"),
+                    (en ? "Divider" : "分隔线", "---"),
+                    (en ? "Code block" : "代码块", "```\ncode\n```")
+                ])
+                group(en ? "Math & tables" : "公式与表格", [
+                    (en ? "Inline math" : "行内公式", "$x^2$"),
+                    (en ? "Display math" : "独立公式", "$$E=mc^2$$"),
+                    (en ? "Table" : "表格", "| A | B |\n|---|---|\n| 1 | 2 |")
+                ])
+                group(en ? "Enter flashcards" : "Enter 闪卡", [
+                    (en ? "Blank" : "填空", en ? "[answer]   【answer】" : "[答案]   【答案】")
+                ])
+            }
+            .padding(.horizontal, 28).padding(.vertical, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }.background(Color(nsColor: .textBackgroundColor))
+    }
+    private func group(_ title: String, _ rows: [(String, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title).font(.system(size: 15, weight: .semibold))
+            Divider()
+            ForEach(rows.indices, id: \.self) { index in
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    Text(verbatim: rows[index].0).foregroundStyle(.secondary)
+                        .frame(width: 106, alignment: .leading)
+                    Text(verbatim: rows[index].1).font(.system(size: 14, design: .monospaced))
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+            }
+        }.font(.system(size: 14))
+    }
+}

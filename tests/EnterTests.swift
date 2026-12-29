@@ -28,7 +28,7 @@ func testEnter(_ c: Controller) {
         let original = shelf.root.deletingLastPathComponent().appendingPathComponent("sample.pdf")
         try Data("test".utf8).write(to: original)
         let file = NSApp.mainMenu!.items.first { $0.title == "文件" }!.submenu!
-        check(!file.items.contains { $0.keyEquivalent == "o" || $0.title == "打开文件" } && file.items.first { $0.keyEquivalent == "u" }?.title == "拷贝文件到Enter" && file.items.first { $0.title == "新建笔记本…" }?.keyEquivalent == "", "menus")
+        check(!file.items.contains { $0.keyEquivalent == "o" || $0.title == "打开文件" } && file.items.first { $0.keyEquivalent == "u" }?.title == "拷贝文件到Enter" && file.item(withTitle: "新建笔记本…") == nil, "menus")
         check(!file.items.contains { $0.title.contains("最近") } && !NSApp.mainMenu!.items.contains { $0.title == "残渣" }, "old routes removed")
         let note = try lib.make("", target: 1, attachments: [.file(original)])
         try Data("updated".utf8).write(to: original)
