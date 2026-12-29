@@ -4,7 +4,7 @@
 
 A minimalist flashcard and note-taking app for macOS. One pair of brackets turns a note into a flashcard. One key takes you through it.
 
-[Download Enter 3.10.1 for Mac](https://github.com/Karl00001/Enter/releases/download/v3.10.1/Enter-3.10.1-macOS-universal.zip) · macOS 14+ · Apple silicon and Intel
+[Download Enter 3.10.2 for Mac](https://github.com/Karl00001/Enter/releases/download/v3.10.2/Enter-3.10.2-macOS-universal.zip) · macOS 14+ · Apple silicon and Intel
 
 <img src="docs/light.png" width="48%" alt="A light notebook page with the second moon of Mars left blank."> <img src="docs/dark.png" width="48%" alt="A dark notebook page with Deimos revealed in red.">
 

@@ -286,54 +286,17 @@ final class DraftText: NSTextView {
     }
     private static let pairs = ["[": "]", "【": "】", "(": ")", "（": "）", "*": "*", "=": "="]
     override func insertText(_ value: Any, replacementRange replacement: NSRange) {
-        let key = (value as? NSAttributedString)?.string ?? value as? String
-        guard isEditable, !hasMarkedText(), let key, key.count == 1,
-              replacement.location == NSNotFound || replacement == selectedRange(),
-              Self.pairs[key] != nil || Self.pairs.values.contains(key) else {
-            super.insertText(value, replacementRange: replacement)
-            return
-        }
         let range = selectedRange()
-        let raw = string as NSString
-        let previous = range.location > 0 ? raw.substring(with: NSRange(location: range.location-1, length: 1)) : ""
-        let next = NSMaxRange(range) < raw.length ? raw.substring(with: NSRange(location: NSMaxRange(range), length: 1)) : ""
-        let symmetric = key == "*" || key == "="
-        if range.length == 0 && next == key && Self.pairs.values.contains(key) {
-            setSelectedRange(NSRange(location: range.location+1, length: 0))
-            return
-        }
-        guard let close = Self.pairs[key] else {
+        guard range.length > 0, isEditable, !hasMarkedText(),
+              replacement.location == NSNotFound || replacement == range,
+              let key = (value as? NSAttributedString)?.string ?? value as? String,
+              let close = Self.pairs[key] else {
             super.insertText(value, replacementRange: replacement)
             return
         }
-        let opening = key
-        var closing = close
-        if symmetric && range.length == 0 {
-            // Leave a single asterisk or equals sign alone (lists, arithmetic).
-            guard previous == key else {
-                super.insertText(value, replacementRange: replacement)
-                return
-            }
-            closing += close
-        }
-        let body = raw.substring(with: range)
-        super.insertText(opening + body + closing, replacementRange: range)
-        setSelectedRange(NSRange(location: range.location + opening.utf16.count, length: range.length))
-    }
-    override func deleteBackward(_ sender: Any?) {
-        let r = selectedRange()
-        let raw = string as NSString
-        if !hasMarkedText(), r.length == 0, r.location > 0, r.location < raw.length {
-            let left = raw.substring(with: NSRange(location: r.location-1, length: 1))
-            let right = raw.substring(with: NSRange(location: r.location, length: 1))
-            if Self.pairs[left] == right {
-                var size = 1
-                if left == right, r.location >= 2, r.location + 2 <= raw.length,
-                   raw.substring(with: NSRange(location: r.location-2, length: 4)) == String(repeating: left, count: 4) { size = 2 }
-                setSelectedRange(NSRange(location: r.location-size, length: size*2))
-            }
-        }
-        super.deleteBackward(sender)
+        let body = (string as NSString).substring(with: range)
+        super.insertText(key + body + close, replacementRange: range)
+        setSelectedRange(NSRange(location: range.location + key.utf16.count, length: range.length))
     }
     func toggleHighlight(_ range: NSRange) {
         let raw = string as NSString

@@ -491,16 +491,26 @@ func runTests(_ c: Controller) {
                     @MainActor func enter(_ flags:NSEvent.ModifierFlags) {
                         NSApp.sendEvent(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!)
                     }
-                    type("[")
-                    check(editor.string == "[]" && editor.selectedRange().location == 1,"paired brackets")
+                    for token in ["[", "【", "(", "（", "**", "=="] {
+                        for symbol in token { type(String(symbol)) }
+                        check(editor.string == token, "literal input " + token)
+                        for _ in token { editor.deleteBackward(nil) }
+                    }
+                    type("[]")
+                    editor.setSelectedRange(NSRange(location:1,length:0))
+                    type("]")
+                    check(editor.string == "[]]", "closing bracket inserted literally")
                     editor.deleteBackward(nil)
-                    check(editor.string.isEmpty,"delete pair")
+                    editor.deleteBackward(nil)
+                    check(editor.string == "]", "backspace only removes preceding character")
+                    editor.setSelectedRange(NSRange(location:1,length:0))
+                    editor.deleteBackward(nil)
                     type("【"); type("词"); type("】")
-                    check(editor.string == "【词】" && editor.selectedRange().location == 3,"closing skips")
+                    check(editor.string == "【词】" && editor.selectedRange().location == 3,"manual brackets")
                     enter(.shift)
                     check(editor.string == "【词】\n" && real.notes.isEmpty,"new note newline")
                     type("*"); type("*"); type("bold"); type("*"); type("*")
-                    check(editor.string == "【词】\n**bold**","bold pairs and skips")
+                    check(editor.string == "【词】\n**bold**","manual bold")
                     type(" test")
                     editor.setSelectedRange(NSRange(location:13,length:4))
                     type("[")
@@ -514,7 +524,7 @@ func runTests(_ c: Controller) {
                     try await Task.sleep(for:.milliseconds(350))
                     check(!real.confirming && !real.writing && real.notes.count == 1 && real.notes[0].remaining == 7,"return directly saves with global goal")
                     let stored = try String(contentsOf:real.library.file(real.notes[0].textFile!),encoding:.utf8)
-                    check(stored == expected, "paired syntax stored on disk")
+                    check(stored == expected, "manual syntax stored on disk")
                     let pb = NSPasteboard.withUniqueName()
                     pb.setString("Quick note",forType:.string)
                     try real.capture(pb)

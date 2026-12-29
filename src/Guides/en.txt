@@ -21,7 +21,7 @@ Copied Markdown and TXT files appear as text. Editing a copy leaves the original
 Drop an Anki (.apkg), CSV or TSV file, or paste two columns. The back becomes a blank. Only text is imported.
 New line	⇧ ↩
 Save new or edited note	↩
-Type [ or 【 to start a blank. Enter supplies the closing bracket. Select text first to wrap it. The same works for ** and ==.
+Write [answer] or 【答案】 to make a blank. You can also select text and type [ or 【, or use the context menu.
 Use **bold**, ==highlight==, > at the start of a quote and --- on its own line for a divider.
 Write $x^2$ inline or $$x^2$$ for a display equation. Separate table columns with | and put |---|---| below the header. Cells can include blanks.
 You can also right-click a selection to make or remove a blank.
