@@ -39,7 +39,7 @@ struct Cursor {
 
 final class Book: ObservableObject {
     typealias Digits = (value: Int, time: TimeInterval, saved: Bool)
-    private var digits: Digits?, session: UUID?, moved = false, resumeEditor = false
+    private var digits: Digits?, session: UUID?, moved = false
     private var history: [(notes: [Note], seen: Set<UUID>, origin: UUID?)] = []
     // Positions are valid only for this exact ordering, never across a filter or shuffle.
     private var positions = [UUID:Int]()
@@ -73,7 +73,7 @@ final class Book: ObservableObject {
         guard let first = added.first else { return }
         if !canReturnToReview { returnOrigin = origin }
         (notes, preview) = (notes + added, nil)
-        closeFind(resume: false)
+        closeFind()
         choose(first.id)
         locatedResult = first.id
     }
@@ -82,10 +82,11 @@ final class Book: ObservableObject {
     }
     var restoreOffset: (id: UUID, y: CGFloat)?
     func returnToReview() {
+        guard !writing else { return }
         guard available, !isTurning, let origin = returnOrigin, let id = origin.cursor.id, canReturnToReview else { return }
         var cursor = origin.cursor
         returnOrigin = nil
-        closeFind(resume: false)
+        closeFind()
         cursor.reconcile(rows)
         if let y = origin.offset, origin.width == reviewScroll?.contentSize.width, origin.size == typeSize {
             restoreOffset = (id, y)
@@ -130,15 +131,15 @@ final class Book: ObservableObject {
         (cardOrder, visible) = (ids.shuffled(), nil)
         if ids.count > 1 && cardOrder == previous { cardOrder.swapAt(0, 1) }
     }
-    var canShuffle: Bool { available && !finding && !isTurning && preview == nil && !isPractice && activeEditor == nil }
+    var canShuffle: Bool { !failed && !isPractice }
     func toggleShuffle() {
         guard canShuffle else { return }
         shuffleEnabled.toggle()
         preferences.set(shuffleEnabled, forKey: shuffleKey)
         if shuffleEnabled { dealCards() } else { (cardOrder, visible) = ([], nil) }
         stopReadingScroll()
-        if let id = review.id, rows.contains(where: { $0.id == id }) { return }
-        choose(rows.first?.id)
+        // Reordering must not select a row or resign the text responder.
+        review.reconcile(rows)
     }
     private func reviewRows() -> [Note] {
         var ordered = notes
@@ -170,6 +171,7 @@ final class Book: ObservableObject {
         if counter != nil || moved || digits != nil { counter = nil }
     }
     func select(_ n: Note, flags: NSEvent.ModifierFlags, flip: Bool = true, all: Bool = false) {
+        guard !writing else { return }
         let list = finding ? matches : rows
         var next = (finding ? search : review).picking(n.id, in: list, flags: flags)
         if all { next.ids = Set(list.map(\.id)) }
@@ -182,7 +184,7 @@ final class Book: ObservableObject {
     }
     func selectAllRows() { if let n = finding ? match : current { select(n, flags: [], all: true) } }
     // Keep the top of the selection at its previous viewport position, even for wrapped text.
-    var followBlank: (id: UUID, token: UUID, offset: CGFloat)?
+    var followBlank: (id: UUID, token: UUID, offset: CGFloat, backward: Bool)?
     var readingTimer: Timer?
     func stopReadingScroll() {
         readingTimer?.invalidate()
@@ -191,6 +193,7 @@ final class Book: ObservableObject {
     var rowFrames: [UUID: CGRect] = [:]
     var stepAnchor: (id: UUID, y: CGFloat)?
     func step(_ delta: Int, extending: Bool = false) {
+        guard !writing else { return }
         let list = finding ? matches : rows
         guard !list.isEmpty else { return }
         let i = (finding ? search.index(list) : position(list)) + delta
@@ -206,21 +209,20 @@ final class Book: ObservableObject {
     }
     func stopMatchAdjustment() { (navigatingMatches, matchCounter) = (false, nil) }
     func find() {
+        guard !writing else { return }
         guard available, !isTurning, preview == nil else { return }
         if finding { stopMatchAdjustment(); findField?.selectText(nil); return }
-        (session, resumeEditor, locatedResult) = (UUID(), focused, nil)
-        if focused { blur() }
+        (session, locatedResult) = (UUID(), nil)
     }
-    func closeFind(resume: Bool = true) {
+    func closeFind() {
         guard finding else { return }
         window?.makeFirstResponder(nil)
         (session, query) = (nil, "")
-        if resume && resumeEditor { focus() }
     }
     func locate(_ n: Note?) {
         guard finding, let n, notes.contains(where: { $0.id == n.id }) else { return }
         if n.completed || seen.contains(n.id) { previewSelection(n.allFiles); return }
-        closeFind(resume: false)
+        closeFind()
         choose(n.id)
         locatedResult = n.id
     }
@@ -247,6 +249,7 @@ final class Book: ObservableObject {
         if search.id != hit { stopMatchAdjustment() }
     }
     private func apply(counting: Bool = false, number: Digits? = nil, _ change: (inout Note) -> Void) {
+        guard !writing else { return }
         let items = finding ? search.targets(matches) : targets, index = Cursor(id: items.first?.id).index(rows)
         digits = nil
         guard let changes = commit(items, change) else { return }
@@ -266,6 +269,7 @@ final class Book: ObservableObject {
         }
     }
     func undo() {
+        guard !writing else { return }
         guard let last = history.last, !finding || (session == last.origin && navigatingMatches) else { return }
         let prior = Dictionary(uniqueKeysWithValues: last.notes.map { ($0.id, $0) })
         let now = notes.filter { prior[$0.id] != nil }
@@ -288,6 +292,7 @@ final class Book: ObservableObject {
         }
     }
     func adjustCurrent(_ delta: Int) {
+        guard !writing else { return }
         guard available, let n = finding ? match : current else { return }
         if finding && !search.ids.contains(n.id) { select(n, flags: []) }
         if finding { (navigatingMatches, matchCounter) = (true, n.id) } else { counter = n.id }
@@ -319,16 +324,26 @@ final class Book: ObservableObject {
         guard !failed, !busy else { return }
         if confirming { submit() }
         else if counter != nil || moved { counter = nil }
-        else if ready && (focused || current == nil) { ask() }
-        else if focused { blur() }
-        else if review.ids.count < 2, let n = current, shown(n) < n.answerCount {
-            stopReadingScroll()
-            stepAnchor = nil
-            if review.id != n.id || !review.ids.isEmpty { review = Cursor(id: n.id, anchor: n.id) }
-            revealed = (n.id, shown(n) + 1, preferences.bool(forKey: Highlights.wordHintsKey))
-            followBlank = (n.id, UUID(), reviewScroll?.contentView.bounds.minY ?? 0)
+        else if writing || activeEditor != nil {
+            if ready && input?.hasMarkedText() != true { ask() }
         }
-        else { stopReadingScroll(); apply(counting: true) { $0.count += 1 } }
+        else if !moveBlank(backward: false) {
+            stopReadingScroll()
+            apply(counting: true) { $0.count += 1 }
+        }
+    }
+
+    // Arrows only move the reveal boundary. Only Return can count a review.
+    @discardableResult func moveBlank(backward: Bool) -> Bool {
+        guard available, !writing, !finding, !isTurning, review.ids.count < 2, let n = current else { return false }
+        let count = shown(n) + (backward ? -1 : 1)
+        guard count >= 0, count <= n.answerCount else { return false }
+        stopReadingScroll()
+        stepAnchor = nil
+        if review.id != n.id || !review.ids.isEmpty { review = Cursor(id: n.id, anchor: n.id) }
+        followBlank = (n.id, UUID(), reviewScroll?.contentView.bounds.minY ?? 0, backward)
+        revealed = count == 0 ? nil : (n.id, count, preferences.bool(forKey: Highlights.wordHintsKey))
+        return true
     }
 
     var library: Library, inbox: InboxMonitor?, disconnected = false, folderRemoved = false
@@ -392,6 +407,7 @@ final class Book: ObservableObject {
         reconcile(index)
     }
     func finishSession() {
+        guard !writing else { return }
         guard !isTurning, !busy, !confirming else { return }
         func next() {
             (returnOrigin, pendingOrigin) = (nil, nil)
@@ -415,21 +431,26 @@ final class Book: ObservableObject {
         }
     }
     private(set) var editing: Note?
-    private var suspended = Entry()
+    private var suspended: [(Entry, [Attachment])] = []
+    var hasUnsaved: Bool { ready || !suspended.isEmpty }
     func editMarkdown(_ note: Note) {
-        guard available, !isPractice, note.markdown, attachments.isEmpty else { return }
-        if editing?.id == note.id { return focus() }
-        if let editing, draft != editing.text { NSSound.beep(); return focus() }
-        if editing == nil { suspended = entry }
+        guard available, !writing, !isTurning, !finding, !isPractice, note.markdown, !ready else { return }
         choose(note.id)
         (editing, entry) = (note, Entry(text: note.text, marks: note.marks))
         focus()
     }
     func endEdit(save: Bool) {
-        guard let note = editing, let file = note.textFile else { blur(); return }
+        guard let note = editing, let file = note.textFile else {
+            if !save && writing {
+                if ready { suspended.append((entry, attachments)) }
+                (entry, attachments) = (Entry(), [])
+            }
+            blur()
+            return
+        }
         do { if save { try library.edit(note, at: library.contentURL(file), body: draft) } }
         catch { issue = error.localizedDescription; return }
-        (editing, entry, suspended, writing) = (nil, suspended, Entry(), !suspended.text.isEmpty)
+        (editing, entry, writing) = (nil, Entry(), false)
         blur()
         refresh()
     }
@@ -443,12 +464,21 @@ final class Book: ObservableObject {
     var ready: Bool { editing != nil || staged != nil || !attachments.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var inboxTarget: Int { min(999999, max(1, preferences.object(forKey: "goal") as? Int ?? 3)) }
     func focus() {
-        guard available else { return }
+        guard available, !isTurning, !finding else { return }
         beginAddition()
-        (writing, counter) = (true, nil)
+        if !writing && !ready, let saved = suspended.popLast() {
+            (entry, attachments) = saved
+        }
+        stopReadingScroll()
+        (writing, focused, counter) = (true, true, nil)
         DispatchQueue.main.async { self.attachEditor() }
     }
-    func attachEditor() { if writing, !confirming, !finding, input?.window === window { window?.makeFirstResponder(input) } }
+    func attachEditor() {
+        // A pending focus request may outlive this editor.
+        guard focused, writing, !confirming, !finding, let input, input.window === window,
+              input.loadedNote == editing?.id, activeEditor !== input else { return }
+        window?.makeFirstResponder(input)
+    }
     func blur() {
         window?.makeFirstResponder(nil)
         focused = false
@@ -523,6 +553,6 @@ final class Book: ObservableObject {
         let text = items.isEmpty ? pb.serviceText : ""
         if items.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw Issue(tr("请先选择文字或文件。", "Select text or files first.")) }
         let added = try library.addNotes(text, target: inboxTarget, attachments: items.map(Attachment.file))
-        showAdded(added, from: reviewPosition())
+        if writing { notes += added } else { showAdded(added, from: reviewPosition()) }
     }
 }

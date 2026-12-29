@@ -16,7 +16,7 @@ Open the selected note’s file	⌘ O
 New note	⌘ N
 Paste text, pictures or files	⌘ V
 After saving a new note, paste or import, click the arrow in the lower right to return to your place.
-New notes use Markdown. Double-click to edit. Press Esc to leave the editor.
+New notes use Markdown. Double-click to edit. Review pauses while you edit. Press Return to save or Esc to cancel changes. For a new note, Esc sets the draft aside. Press ⌘N to resume it.
 Copied Markdown and TXT files appear as text. Editing a copy leaves the original untouched.
 Drop an Anki (.apkg), CSV or TSV file, or paste two columns. The back becomes a blank. Only text is imported.
 New line	⇧ ↩
@@ -30,6 +30,7 @@ File → Default Review Count applies to all new notes, including Quick Add.
 
 Review
 Review once. On a flashcard, reveal first and press again to count.	↩
+Hide the last answer / reveal the next. Neither counts a review.	← / →
 Start next round	⌘ ↩
 Adjust reviews left. Type a number while the field is open, then press Return.	+ / −
 Toggle Quick Look	Space

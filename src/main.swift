@@ -42,7 +42,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         closed.inbox = nil
         if closed.folderRemoved {
             closed.window = nil
-            if closed.ready { drafts.append(closed) }
+            if closed.hasUnsaved { drafts.append(closed) }
         }
         if w === window {
             let remaining = NSApp.orderedWindows.filter { books[$0] != nil }
@@ -136,8 +136,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
                        let scroll = inside.enclosingScrollView,
                        scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil)) {
                         if self.window.firstResponder !== inside { self.book.focus() }
-                    } else if self.book.activeEditor != nil {
-                        self.book.blur()
+                    } else if self.book.writing, let list = self.book.reviewScroll,
+                              list.bounds.contains(list.convert(event.locationInWindow, from: nil)) {
+                        self.book.attachEditor()
+                        return nil
                     }
                 }
                 return event
@@ -201,7 +203,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             if !canClose(draft) { newWindow(); return .terminateCancel }
             drafts.removeLast()
         }
-        for (w, b) in books where b.busy || b.ready {
+        for (w, b) in books where b.busy || b.hasUnsaved {
             w.makeKeyAndOrderFront(nil)
             if !canClose(b) { return .terminateCancel }
         }
@@ -223,10 +225,10 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             NSSound.beep()
             return false
         }
-        if !book.ready { return true }
+        if !book.hasUnsaved { return true }
         let a = NSAlert()
         a.messageText = tr("有一条内容还没添加", "You have an unsaved draft")
-        a.informativeText = tr("关闭后将丢弃输入框内的草稿。", "Closing this window will discard the draft.")
+        a.informativeText = tr("关闭后将丢弃未保存和暂存的草稿。", "Closing this window will discard all drafts, including those set aside.")
         a.addButton(withTitle: tr("继续编辑", "Keep Editing"))
         a.addButton(withTitle: tr("丢弃并关闭", "Discard and Close"))
         return a.runModal() == .alertSecondButtonReturn
@@ -288,6 +290,18 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             }
             return event
         }
+        // During editor creation Return must never fall through to review.
+        if book.writing, book.activeEditor == nil,
+           !book.confirming, !(window.firstResponder is NSTextView) {
+            book.focused = true
+            book.attachEditor()
+            if book.activeEditor != nil { return event }
+            if event.keyCode == 53 { return once { book.endEdit(save: false) } }
+            if [36, 76].contains(event.keyCode), flags.isEmpty || flags == [.command] {
+                return once { if book.available && book.ready { book.ask() } }
+            }
+            return nil
+        }
         if flags == [.command] {
             if [36, 76].contains(event.keyCode) {
                 if book.confirming { return once(book.submit) }
@@ -338,6 +352,9 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             return once { Notebook.navigate(book, book.completeReview) }
         case 49: return flags.isEmpty ? once { book.previewSelection() } : nil
         case 36, 76: return once { Notebook.navigate(book, book.enter) }
+        case 123, 124:
+            guard flags.isEmpty, !book.writing, book.preview == nil, book.counter == nil else { return event }
+            return once { Notebook.navigate(book) { book.moveBlank(backward: event.keyCode == 123) } }
         case 125, 126:
             NotificationCenter.default.post(name: Notebook.scrolled, object: window)
             book.step(event.keyCode == 125 ? 1 : -1, extending: flags.contains(.shift))
@@ -362,7 +379,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     @objc func newNote() {
         if let tour, NSApp.keyWindow === tour.window { tour.write(); return }
         showWindow()
-        book.closeFind(resume: false)
+        book.closeFind()
         if !book.confirming { book.focus() }
     }
     private var fileSelection: (Note, String)? {
@@ -385,7 +402,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     #endif
     @objc func upload() {
         showWindow()
-        book.closeFind(resume: false)
+        book.closeFind()
         book.pick()
     }
     @objc func reopen() { showWindow() }
@@ -504,7 +521,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
     }
     @objc func deleteNotebook() {
         let old = book!, oldWindow = window!, url = old.library.root
-        guard !old.busy, !old.isTurning, !old.confirming, !old.ready,
+        guard !old.busy, !old.isTurning, !old.confirming, !old.hasUnsaved,
               shelf.contains(url), let identity = Library.Stamp(url) else { return }
         let alert = NSAlert()
         alert.messageText = tr("删除「\(old.library.folderName)」？", "Delete “\(old.library.folderName)”?")
@@ -515,7 +532,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             alert.informativeText = tr("只移除关联和复习记录，原文件夹和内容保留。", "Only the link and review history will be removed. Your folder and files stay in place.")
         }
         alert.addButton(withTitle: tr("移到废纸篓", "Move to Trash")).hasDestructiveAction = true
-        guard alert.runModal() == .alertSecondButtonReturn, !old.ready, !old.busy else { return }
+        guard alert.runModal() == .alertSecondButtonReturn, !old.hasUnsaved, !old.busy else { return }
         do {
             try shelf.trash(url, identity: identity)
             old.inbox = nil
@@ -544,13 +561,13 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
         if item.action == #selector(editCardPrompt(_:)) { return NSApp.keyWindow === window && window.attachedSheet == nil }
         if item.action == #selector(toggleShuffle(_:)) {
             item.state = book.shuffleEnabled ? .on : .off
-            return canFinish && book.canShuffle
+            return window.isVisible && window.attachedSheet == nil && NSApp.modalWindow == nil && book.canShuffle
         }
         if item.action == #selector(deleteNotebook) {
-            return canFinish && !book.ready && !book.finding && !book.failed
+            return canFinish && !book.hasUnsaved && !book.writing && !book.finding && !book.failed
         }
         if item.action == #selector(findItems) {
-            return NSApp.keyWindow === window && !book.confirming && !book.busy && !book.isTurning && book.preview == nil
+            return NSApp.keyWindow === window && !book.writing && !book.confirming && !book.busy && !book.isTurning && book.preview == nil
         }
         if book.finding && [#selector(togglePin), #selector(finishRound), #selector(highlight)].contains(item.action) { return false }
         if item.action == #selector(togglePin) {
@@ -558,7 +575,7 @@ final class Controller: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMen
             item.title = unpin ? tr("取消置顶", "Unpin Selection") : tr("置顶所选条目", "Pin Selection")
             return canPin
         }
-        return item.action != #selector(finishRound) || (canFinish && book.activeEditor == nil)
+        return item.action != #selector(finishRound) || (canFinish && !book.writing && book.activeEditor == nil)
     }
     private var canPin: Bool {
         guard let window, NSApp.keyWindow === window, window.attachedSheet == nil,

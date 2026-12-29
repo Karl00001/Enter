@@ -605,21 +605,47 @@ func runTests(_ c: Controller) {
                     real.focus()
                     try await Task.sleep(for:.milliseconds(500))
                     let w = c.window!
-                    let clip = real.reviewScroll!.contentView
-                    let row = real.rowFrames[cards[1].id]!
-                    let point = clip.convert(NSPoint(x: 68, y: clip.bounds.minY + row.midY),to:nil)
-                    for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
-                        NSApp.sendEvent(NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
-                            windowNumber:w.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!)
+                    let view = NSApp.mainMenu!.item(withTitle:"显示")!.submenu!
+                    @MainActor func flipShuffle() {
+                        view.update()
+                        let toggle = view.item(withTitle:"打乱闪卡")!
+                        let before = real.shuffleEnabled
+                        check(toggle.isEnabled, "shuffle enabled")
+                        view.performActionForItem(at:view.index(of:toggle))
+                        check(real.shuffleEnabled != before && toggle.state == (before ? .off : .on), "menu toggled")
                     }
-                    try await Task.sleep(for:.milliseconds(85))
+                    let draftEditor = real.activeEditor!
+                    for _ in 0..<4 { flipShuffle() }
+                    check(real.activeEditor === draftEditor && draftEditor.string == "unsaved", "shuffle preserves input focus")
+                    let clip = real.reviewScroll!.contentView
+                    @MainActor func clickSecond() async throws {
+                        let row = real.rowFrames[cards[1].id]!
+                        let point = clip.convert(NSPoint(x: 68, y: clip.bounds.minY + row.midY),to:nil)
+                        for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                            NSApp.sendEvent(NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                                windowNumber:w.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1)!)
+                        }
+                        try await Task.sleep(for:.milliseconds(85))
+                    }
+                    @MainActor func escape() {
+                        NSApp.sendEvent(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,
+                            windowNumber:w.windowNumber,context:nil,characters:"\u{1b}",charactersIgnoringModifiers:"\u{1b}",isARepeat:false,keyCode:53)!)
+                    }
+                    try await clickSecond()
+                    check(real.current?.id == cards[0].id && real.activeEditor === draftEditor, "click cannot interrupt drafting")
+                    real.step(1); real.adjustCurrent(1); real.completeReview(); real.finishSession(); real.find()
+                    check(real.notes == cards && !real.isTurning && !real.finding && real.current?.id == cards[0].id, "review paused")
+                    escape()
+                    try await Task.sleep(for:.milliseconds(350))
+                    check(!real.writing && real.hasUnsaved && real.draft.isEmpty, "escape parks new draft")
+                    try await clickSecond()
                     check(real.current?.id == cards[1].id && real.shown(cards[1]) == 0, "mouse selects within 85 ms")
                     let menu = NSApp.mainMenu!.item(withTitle:"显示")!.submenu!
                     menu.update()
                     let item = menu.item(withTitle:"打乱闪卡")!
                     check(item.isEnabled && c.validateMenuItem(item),"shuffle enabled after mouse click")
                     menu.performActionForItem(at:menu.index(of:item))
-                    check(real.shuffleEnabled && real.rows != cards && real.draft == "unsaved" && real.current?.id == cards[1].id,"shuffle preserves draft and selected note")
+                    check(real.shuffleEnabled && real.rows != cards && real.hasUnsaved && real.current?.id == cards[1].id,"shuffle preserves draft and selected note")
                     try await Task.sleep(for:.milliseconds(350))
                     let y = real.rowFrames[cards[1].id]!.midY
                     let location = clip.convert(NSPoint(x: 46, y: clip.bounds.minY + y),to:nil)
@@ -633,12 +659,15 @@ func runTests(_ c: Controller) {
                     try await Task.sleep(for:.milliseconds(400))
                     guard let editor = w.firstResponder as? DraftText else { check(false,"shared editor"); return }
                     check(editor.selectedRange() == NSRange(location: editor.string.utf16.count, length: 0), "editing starts at end")
+                    flipShuffle()
+                    flipShuffle()
+                    check(real.activeEditor === editor && real.editing?.id == cards[1].id, "shuffle preserves edit focus")
                     editor.insertText("# Heading",replacementRange:NSRange(location:0,length:editor.string.utf16.count))
                     let font = editor.textStorage!.attribute(.font,at:3,effectiveRange:nil) as! NSFont
                     check(NSFontManager.shared.traits(of:font).contains(.boldFontMask),"live heading")
                     @MainActor func enter(_ flags: NSEvent.ModifierFlags) {
                         NSApp.sendEvent(NSEvent.keyEvent(with:.keyDown, location:.zero, modifierFlags:flags,timestamp:ProcessInfo.processInfo.systemUptime,
-                            windowNumber:editor.window!.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!)
+                            windowNumber:w.windowNumber,context:nil,characters:"\r",charactersIgnoringModifiers:"\r",isARepeat:false,keyCode:36)!)
                     }
                     enter(.shift)
                     editor.insertText("**Bold** [answer]",replacementRange:editor.selectedRange())
@@ -646,6 +675,43 @@ func runTests(_ c: Controller) {
                     enter([])
                     try await Task.sleep(for:.milliseconds(500))
                     check(w.attachedSheet == nil && real.notes[1].text == "# Heading\n**Bold** [answer]" && real.notes[1].count == 0,"return saves without review")
+                    check(real.activeEditor == nil && !real.writing && real.hasUnsaved, "save resumes review")
+                    real.choose(cards[0].id)
+                    enter([])
+                    check(real.shown(cards[0]) == 1 && real.hasUnsaved && real.notes.count == 3, "review leaves parked draft alone")
+                    real.find()
+                    real.query = "First"
+                    flipShuffle()
+                    flipShuffle()
+                    check(real.finding && real.query == "First", "shuffle preserves search")
+                    real.closeFind()
+                    real.editMarkdown(cards[0])
+                    enter([])
+                    check(real.editing == nil && real.notes[0].count == 0 && real.hasUnsaved, "immediate Return saves without reviewing")
+                    try await Task.sleep(for:.milliseconds(300))
+                    real.editMarkdown(cards[0])
+                    try await Task.sleep(for:.milliseconds(350))
+                    real.activeEditor?.insertText("changed", replacementRange:NSRange(location:0,length:1))
+                    try await clickSecond()
+                    check(real.editing?.id == cards[0].id && real.current?.id == cards[0].id,"existing note stays in editor")
+                    escape()
+                    try await Task.sleep(for:.milliseconds(300))
+                    check(!real.writing && real.notes[0] == cards[0], "cancel keeps original")
+                    let board = NSPasteboard.withUniqueName()
+                    board.setString("Another draft", forType: .string)
+                    real.paste(board)
+                    board.releaseGlobally()
+                    try await Task.sleep(for:.milliseconds(300))
+                    escape()
+                    try await Task.sleep(for:.milliseconds(300))
+                    c.newNote()
+                    try await Task.sleep(for:.milliseconds(300))
+                    check(real.activeEditor?.string == "Another draft", "resume most recent paste")
+                    enter([])
+                    try await Task.sleep(for:.milliseconds(300))
+                    c.newNote()
+                    try await Task.sleep(for:.milliseconds(300))
+                    check(real.activeEditor?.string == "unsaved", "Command N resumes parked draft")
                     exit(0)
                 } catch { print(error); exit(3) }
             }
@@ -800,6 +866,55 @@ func runTests(_ c: Controller) {
             check(NSApp.mainMenu!.items.first { $0.title == "View" }?.submenu?.item(withTitle:"Shuffle Flashcards")?.keyEquivalent == "", "English menu")
             exit(0)
         }
+        if CommandLine.arguments.contains("--test-arrows") {
+            let cards = try! real.library.importCards(["[New York] and 【北京】", "Plain"], target: 3)
+            let card = cards[0]
+            real.refresh()
+            real.choose(card.id)
+            real.bringForward()
+            preferences.set(false,forKey:Highlights.wordHintsKey)
+            Task { @MainActor in
+                try? await Task.sleep(for:.milliseconds(400))
+                @MainActor func send(_ code: UInt16, repeated: Bool = false) {
+                    let text = code == 36 ? "\r" : code == 123 ? "\u{f702}" : "\u{f703}"
+                    NSApp.sendEvent(NSEvent.keyEvent(with:.keyDown, location:.zero, modifierFlags:code == 36 ? [] : [.numericPad,.function],
+                        timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:c.window.windowNumber,context:nil,
+                        characters:text,charactersIgnoringModifiers:text,isARepeat:repeated,keyCode:code)!)
+                }
+                send(123)
+                check(real.shown(card) == 0 && real.progress == "0/2", "left stops at start")
+                send(124); send(124,repeated:true)
+                check(real.shown(card) == 1, "right opens one blank")
+                send(36); send(124)
+                check(real.shown(card) == 2 && real.progress == "0/2", "right stops at end")
+                send(123)
+                check(real.shown(card) == 1, "left hides one")
+                send(123); send(123)
+                check(real.shown(card) == 0 && real.current?.id == card.id, "all hidden")
+                preferences.set(true,forKey:Highlights.wordHintsKey)
+                send(124); send(124); send(124); send(123)
+                check(real.shown(card) == 2 && card.answerCount == 4, "arrows respect answer length")
+                real.select(card, flags: [])
+                send(123)
+                check(real.shown(card) == 3, "left after click to reveal all")
+                real.editMarkdown(card)
+                try? await Task.sleep(for:.milliseconds(450))
+                guard let editor = real.activeEditor else { fatalError("editor missing") }
+                let end = editor.selectedRange().location
+                send(123)
+                check(editor.selectedRange().location == end-1 && real.shown(card) == 0, "left edits")
+                send(124)
+                check(editor.selectedRange().location == end && real.shown(card) == 0, "right edits")
+                real.endEdit(save:false)
+                try? await Task.sleep(for:.milliseconds(350))
+                for _ in 0..<6 { send(124) }
+                check(real.shown(card) == 4 && real.seen.isEmpty, "arrows never count")
+                send(36); send(124); send(123)
+                check(real.current?.id == cards[1].id && real.progress == "1/2", "Return counts once, plain note untouched")
+                exit(0)
+            }
+            return
+        }
         if CommandLine.arguments.contains("--test-reading") {
             preferences.set(true,forKey: Highlights.wordHintsKey)
             let body = "Our [green campus] project starts today.\nWe [plant] trees.\n" +
@@ -863,6 +978,23 @@ func runTests(_ c: Controller) {
                 advance()
                 await settle()
                 check(real.shown(card) == 5 && real.seen.isEmpty, "last answer still visible")
+                for _ in 0..<5 {
+                    Notebook.navigate(real) { real.moveBlank(backward: true) }
+                    await settle()
+                }
+                // Initial selection scrolls past the page header. Reverse scrolling
+                // may show that margin again, so check the actual first line.
+                let top = real.rowFrames[card.id]?.minY ?? -.infinity
+                check(real.shown(card) == 0 && top >= -2 && top < clip.bounds.height * 0.30 && real.seen.isEmpty, "reverse scroll to first blank")
+                advance()
+                await settle()
+                real.scrollReading(from:y(),shift:second-y(),pause:false,reduceMotion:true)
+                await settle()
+                check(y() > initial + 100, "first line outside viewport")
+                Notebook.navigate(real) { real.moveBlank(backward: true) }
+                await settle()
+                check(real.shown(card) == 0 && y() <= initial + 2, "left follows the first blank with no answers visible")
+                for _ in 0..<5 { advance() }
                 advance()
                 check(real.seen.contains(card.id), "review finishes once")
                 exit(0)

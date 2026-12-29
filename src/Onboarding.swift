@@ -85,6 +85,8 @@ final class Onboarding: NSObject, NSWindowDelegate {
             if book.counter != nil { book.counter = nil } else { window.close() }
         } else if flags.isEmpty && [36,76].contains(e.keyCode) {
             if book.current != nil { Notebook.navigate(book, advance) }
+        } else if flags.isEmpty && [123,124].contains(e.keyCode) && book.counter == nil {
+            Notebook.navigate(book) { book.moveBlank(backward: e.keyCode == 123) }
         } else if flags.isEmpty && [125,126].contains(e.keyCode) {
             Notebook.navigate(book) { book.step(e.keyCode == 125 ? 1 : -1) }
         } else if flags.isEmpty, book.counter != nil, [51,117].contains(e.keyCode) {

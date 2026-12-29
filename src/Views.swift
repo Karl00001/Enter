@@ -217,7 +217,7 @@ final class DraftText: NSTextView {
         let yes = super.resignFirstResponder()
         if yes {
             DispatchQueue.main.async { [weak self] in
-                if let self, self.book?.activeEditor == nil { self.book?.focused = false }
+                if let self, self.book?.input === self, self.book?.activeEditor == nil { self.book?.focused = false }
             }
         }
         return yes
@@ -401,8 +401,8 @@ struct Input: NSViewRepresentable {
         }
         t.isEditable = !book.busy && !book.confirming && !book.failed
         let value = book.entry.text
-        if !t.hasMarkedText(), t.string != value {
-            let opening = book.editing != nil && t.loadedNote != book.editing?.id
+        let opening = book.editing != nil && t.loadedNote != book.editing?.id
+        if !t.hasMarkedText(), opening || t.string != value {
             let cursor = opening || book.editing == nil ? value.utf16.count : min(t.selectedRange().location, value.utf16.count)
             t.loadedNote = book.editing?.id
             t.string = value
@@ -688,7 +688,7 @@ struct NoteRow: View, Equatable {
     @ViewBuilder private var passage: some View {
         let count = self.count
         let blocks = Highlights.passage(note, revealed: count, dark: scheme == .dark, hints: wordHints)
-        let measure = active && !multi && count > 0 && note.hasBlanks
+        let measure = active && !multi && note.hasBlanks && (count > 0 || book.followBlank?.id == note.id)
         if blocks.count == 1 && !measure {
             PageLine(block: blocks[0], size: size, dark: scheme == .dark, markdown: note.markdown).equatable()
         } else {
@@ -982,7 +982,7 @@ struct Notebook: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(rows) { n in
-                            let active = !book.focused && (selected == n.id || book.review.ids.contains(n.id))
+                            let active = !book.writing && (selected == n.id || book.review.ids.contains(n.id))
                             let amount = soften && !active ? 1.0 : 0.0
                             NoteRow(book: book, note: n, active: active).equatable()
                                 .modifier(ReviewFocus(strength: amount, immediate: immediate, target: amount))
@@ -1022,12 +1022,12 @@ struct Notebook: View {
             .onPreferenceChange(ReadingPosition.self) { positions in
                 guard let request = book.followBlank, let scroll = book.reviewScroll,
                       let note = book.current, note.id == request.id,
-                      let answer = positions.first(where: { $0.answer && $0.id == request.id && $0.count == book.shown(note) })
+                      let target = positions.first(where: { $0.answer != request.backward && $0.id == request.id && $0.count == book.shown(note) })
                 else { return }
                 let clip = scroll.contentView.bounds
                 let delta = clip.minY - request.offset
-                let last = answer.y + delta
-                let next = positions.first { !$0.answer && $0.id == answer.id && $0.count == answer.count }.map { $0.y + delta }
+                let last = target.y + delta
+                let next = request.backward ? nil : positions.first { !$0.answer && $0.id == target.id && $0.count == target.count }.map { $0.y + delta }
                 let shift = Book.readingShift(answer: last, next: next, height: clip.height, size: book.typeSize)
                 let pause = last > 0 && last <= clip.height && last - shift < 0
                 DispatchQueue.main.async {
@@ -1125,8 +1125,9 @@ struct Notebook: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     list.id(book.round).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .disabled(book.confirming || book.busy)
-                    if book.canReturnToReview {
+                        .disabled(book.writing || book.confirming || book.busy)
+                        .allowsHitTesting(!book.writing)
+                    if !book.writing && book.canReturnToReview {
                         Button {
                             Self.navigate(book, book.returnToReview)
                         } label: {
